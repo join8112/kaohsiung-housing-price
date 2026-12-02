@@ -1,10 +1,10 @@
 """Load the trained XGBoost valuation model and score one home at a time.
 
-This module is the serving layer used by the FastAPI service (``api/main.py``).
+This module is the serving layer of the FastAPI service (``api/main.py``).
 It only needs numpy, pandas and xgboost, so the Docker image stays small.
 
-The feature row is built exactly the same way as in ``app/streamlit_app.py``
-(and as in training, see ``khp.features``):
+It is also used by the Streamlit app (``app/streamlit_app.py``), so both build
+the feature row the same way, matching training (see ``khp.features``):
 
 * ``road_te`` / ``road_n`` come from ``models/road_encoding.csv``; an unknown or
   missing road falls back to the district mean log price with ``road_n = 0``.
@@ -128,7 +128,8 @@ class HousePricePredictor:
         }
         return row, notes
 
-    def _matrix(self, rows: list[dict]) -> xgb.DMatrix:
+    def matrix(self, rows: list[dict]) -> xgb.DMatrix:
+        """Feature rows from build_row -> DMatrix with the training category codes."""
         X = pd.DataFrame(rows)[self.features]
         for c in ("district", "btype"):
             X[c] = pd.Categorical(X[c], categories=self.categories[c])
@@ -140,7 +141,7 @@ class HousePricePredictor:
     # ------------------------------------------------------------------ predict
     def predict(self, houses: list[HouseInput], explain: bool = True, top_k: int = 8) -> list[dict]:
         built = [self.build_row(h) for h in houses]
-        dm = self._matrix([row for row, _ in built])
+        dm = self.matrix([row for row, _ in built])
         pred_log = self.booster.predict(dm)
         contribs = self.booster.predict(dm, pred_contribs=True) if explain else None
         q10, q90 = self.meta["interval_log_resid_q10_q90"]

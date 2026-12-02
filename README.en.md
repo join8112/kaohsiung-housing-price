@@ -183,7 +183,7 @@ The same model served as a REST API, so other systems (or a reviewer with `curl`
 | **Container** | `Dockerfile` (python:3.13-slim, model baked into the image, non-root user, `/health` healthcheck, listens on `$PORT`) |
 | **CI** | GitHub Actions: pytest on Python 3.12 and 3.13, plus a job that builds the image, starts the container, waits for `/health` and asserts a `/predict` response is in a plausible range |
 
-The serving layer is `src/khp/predictor.py` and builds the feature row exactly as training (`src/khp/features.py`) and the Streamlit app do: the road-level encoding is looked up in `models/road_encoding.csv`, an unseen road falls back to the district mean, and `t` is pinned to the last month of training data — i.e. "what would this home sell for at today's price level".
+The serving layer is `src/khp/predictor.py`, shared by the API and the Streamlit app, and builds the feature row exactly as training (`src/khp/features.py`) does: the road-level encoding is looked up in `models/road_encoding.csv`, an unseen road falls back to the district mean, and `t` is pinned to the last month of training data — i.e. "what would this home sell for at today's price level".
 
 ```bash
 # local
@@ -240,7 +240,7 @@ src/khp/
   modeling.py              hedonic model and price index; baseline / OLS / XGBoost comparison
   policy.py                event study, DiD, wild cluster bootstrap
   plots.py                 report figures
-  predictor.py             serving layer for the API (loads the model, builds features, SHAP)
+  predictor.py             serving layer shared by the API and the app (loads the model, builds features, SHAP)
 sql/                       schema and six analysis queries
 app/streamlit_app.py       valuation web app
 api/main.py                FastAPI valuation API; api/requirements.txt is the container's minimal deps

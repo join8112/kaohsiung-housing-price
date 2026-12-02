@@ -183,7 +183,7 @@ streamlit run app/streamlit_app.py
 | **容器** | `Dockerfile`（python:3.13-slim，模型檔包進映像、非 root 執行、`/health` healthcheck，監聽 `$PORT`） |
 | **CI** | GitHub Actions：Python 3.12／3.13 跑 pytest，另一個 job 建映像、啟動容器、等 `/health`、打一次 `/predict` 驗證回傳值合理 |
 
-serving 的程式在 `src/khp/predictor.py`，特徵組法和訓練時（`src/khp/features.py`）、Streamlit app 完全一致：路段行情查 `models/road_encoding.csv`，沒見過的路名退回行政區平均；`t` 固定在訓練資料最後一個月，也就是「以目前價格水準估這間房子」。
+serving 的程式在 `src/khp/predictor.py`，API 和 Streamlit app 共用它，特徵組法和訓練時（`src/khp/features.py`）完全一致：路段行情查 `models/road_encoding.csv`，沒見過的路名退回行政區平均；`t` 固定在訓練資料最後一個月，也就是「以目前價格水準估這間房子」。
 
 ```bash
 # 本機
@@ -240,7 +240,7 @@ src/khp/
   modeling.py              特徵價格模型與房價指數、baseline / OLS / XGBoost 比較
   policy.py                事件研究、DiD、wild cluster bootstrap
   plots.py                 報告圖
-  predictor.py             估價 API 的 serving 層（載入模型、組特徵、SHAP）
+  predictor.py             API 與 app 共用的 serving 層（載入模型、組特徵、SHAP）
 sql/                       schema 與 6 支分析查詢
 app/streamlit_app.py       估價網頁
 api/main.py                FastAPI 估價 API；api/requirements.txt 為容器用的最小依賴
