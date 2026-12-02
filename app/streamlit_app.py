@@ -4,18 +4,20 @@
 """
 from __future__ import annotations
 
-import json
+import sys
 from pathlib import Path
 
 import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
-import xgboost as xgb
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
 REPORTS = ROOT / "reports"
+sys.path.insert(0, str(ROOT / "src"))  # Streamlit Cloud runs the app without installing khp
+
+from khp.predictor import HouseInput, HousePricePredictor  # noqa: E402
 
 LABELS_ZH = {
     "district": "行政區", "btype": "建物型態", "log_area": "坪數", "log_land_area": "土地持分",
@@ -37,7 +39,7 @@ def input_labels(row: dict, road: str, land: float) -> dict[str, str]:
         "floor": "透天" if pd.isna(floor) else f"{floor:.0f}F",
         "total_floors": f"{row['total_floors']:.0f} 層",
         "floor_ratio": "—" if pd.isna(row["floor_ratio"]) else f"{floor:.0f}/{row['total_floors']:.0f}",
-        "rooms": f"{row['rooms']} 房", "halls": f"{row['halls']} 廳", "baths": f"{row['baths']} 衛",
+        "rooms": f"{row['rooms']:.0f} 房", "halls": f"{row['halls']:.0f} 廳", "baths": f"{row['baths']:.0f} 衛",
         "elevator": yes_no(row["elevator"]), "management": yes_no(row["management"]),
         "partition": yes_no(row["partition"]), "has_parking": yes_no(row["has_parking"]),
         "parking_unpriced": "是" if row["parking_unpriced"] >= 0.5 else "否",
@@ -51,13 +53,9 @@ st.set_page_config(page_title="高雄房價估價", page_icon="🏠", layout="wi
 
 
 @st.cache_resource
-def load_model():
-    booster = xgb.Booster()
-    booster.load_model(MODELS / "xgb_unit_price.json")
-    meta = json.loads((MODELS / "metadata.json").read_text(encoding="utf-8"))
-    roads = pd.read_csv(MODELS / "road_encoding.csv")
-    defaults = pd.read_csv(MODELS / "district_defaults.csv")
-    return booster, meta, roads, defaults
+def load_model() -> HousePricePredictor:
+    # same serving layer as the API, so the app and /predict build features identically
+    return HousePricePredictor(MODELS)
 
 
 @st.cache_data
@@ -67,9 +65,9 @@ def load_reports():
     return index, quarterly
 
 
-booster, meta, roads, defaults = load_model()
+predictor = load_model()
+meta, cats = predictor.meta, predictor.categories
 index, quarterly = load_reports()
-cats = meta["categories"]
 
 st.title("🏠 高雄市住宅估價")
 st.caption(
@@ -86,7 +84,7 @@ with tab_est:
     with left:
         district = st.selectbox("行政區", cats["district"],
                                 index=cats["district"].index("鳳山區") if "鳳山區" in cats["district"] else 0)
-        road_options = ["（不指定）"] + sorted(roads.loc[roads["district"] == district, "road"].dropna().unique())
+        road_options = ["（不指定）"] + predictor.roads_in(district)
         road = st.selectbox("路名", road_options, help="只列出訓練資料中出現過的路段；不指定則用行政區平均行情")
         btype = st.selectbox("建物型態", cats["btype"],
                              index=cats["btype"].index("大樓") if "大樓" in cats["btype"] else 0)
@@ -110,38 +108,23 @@ with tab_est:
         elevator = st.checkbox("有電梯", value=elevator_default, disabled=btype in ("大樓", "華廈", "公寓"))
         addition = st.checkbox("有增建／頂樓加蓋／未登記空間", value=False)
         with st.expander("進階：土地持分"):
-            dflt = defaults[(defaults["district"] == district) & (defaults["btype"] == btype)]
-            land_default = float(dflt["land_area_ping"].iloc[0]) if len(dflt) and pd.notna(dflt["land_area_ping"].iloc[0]) else 10.0
+            land_default = predictor.default_land_area(district, btype)
             land = st.number_input("土地持分（坪）", 0.0, 200.0, round(land_default, 1), step=0.5,
                                    help="預設為同行政區、同型態成交物件的中位數")
 
-    # --- build the feature row exactly as in training ------------------------
-    key = roads[(roads["district"] == district) & (roads["road"] == road)]
-    if len(key):
-        road_te, road_n = float(key["te"].iloc[0]), float(key["count"].iloc[0])
-    else:
-        road_te = meta["district_mean_log_price"].get(district, meta["global_mean_log_price"])
-        road_n = 0.0
-    row = {
-        "district": district, "btype": btype,
-        "log_area": np.log(area), "log_land_area": np.log1p(land), "age_years": age,
-        "floor": floor, "total_floors": float(total_floors),
-        "floor_ratio": (floor / total_floors) if btype != "透天厝" else np.nan,
-        "rooms": rooms, "halls": halls, "baths": baths,
-        "elevator": float(elevator if btype not in ("大樓", "華廈", "公寓") else elevator_default),
-        "management": float(management), "partition": 1.0,
-        "has_parking": float(parking != "無"), "parking_unpriced": float(parking == "有，含在總價內"),
-        "has_addition": float(addition),
-        "t": float(meta["t_latest"]), "road_te": road_te, "road_n": road_n,
-    }
-    X = pd.DataFrame([row])[meta["features"]]
-    for c in ("district", "btype"):
-        X[c] = pd.Categorical(X[c], categories=cats[c])
-    for c in meta["features"]:
-        if c not in ("district", "btype"):
-            X[c] = X[c].astype(float)
-    dm = xgb.DMatrix(X, enable_categorical=True)
-    pred_log = float(booster.predict(dm)[0])
+    # --- feature row and prediction: khp.predictor, shared with the API -------
+    house = HouseInput(
+        district=district, btype=btype, area_ping=area, age_years=age,
+        total_floors=int(total_floors), floor=None if btype == "透天厝" else int(floor),
+        rooms=int(rooms), halls=int(halls), baths=int(baths),
+        road=None if road == "（不指定）" else road, land_area_ping=land,
+        parking={"無": "none", "有，分開計價": "separate", "有，含在總價內": "included"}[parking],
+        management=management, elevator=elevator, has_addition=addition,
+    )
+    row, _ = predictor.build_row(house)
+    road_n = row["road_n"]
+    dm = predictor.matrix([row])
+    pred_log = float(predictor.booster.predict(dm)[0])
     q10, q90 = meta["interval_log_resid_q10_q90"]
     unit, lo, hi = np.exp(pred_log), np.exp(pred_log + q10), np.exp(pred_log + q90)
 
@@ -158,7 +141,7 @@ with tab_est:
 
         # SHAP: each bar = how far one input moves this home's price away from the
         # model's average valuation of all sold homes (the last column is that baseline).
-        contribs = booster.predict(dm, pred_contribs=True)[0]
+        contribs = predictor.booster.predict(dm, pred_contribs=True)[0]
         base_price = float(np.exp(contribs[-1]))
         contrib = pd.Series(contribs[:-1], index=meta["features"]).drop("t")
         top = contrib.reindex(contrib.abs().sort_values(ascending=False).index).head(8)
