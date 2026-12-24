@@ -45,7 +45,8 @@ def input_labels(row: dict, road: str, land: float) -> dict[str, str]:
         "parking_unpriced": "是" if row["parking_unpriced"] >= 0.5 else "否",
         "has_addition": yes_no(row["has_addition"]),
         "road_te": "行政區平均" if road == "（不指定）" else road,
-        "road_n": f"{row['road_n']:.0f} 筆",
+        # without a road the model gets road_n = 0; "0 筆" would read as "no deals on this road"
+        "road_n": "未指定路段" if road == "（不指定）" else f"{row['road_n']:.0f} 筆",
         "t": meta["data_through"][:7],
     }
 

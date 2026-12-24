@@ -1,6 +1,8 @@
 """Smoke test: the Streamlit app starts and values a home for each building type."""
+import re
 from pathlib import Path
 
+import pyarrow as pa
 import pytest
 
 pytest.importorskip("streamlit")
@@ -40,3 +42,21 @@ def test_total_price_label_says_whether_parking_is_included():
     at.radio[0].set_value("有，含在總價內").run()
     assert not at.exception
     assert "不含" not in at.metric[1].label and "含車位" in at.metric[1].label
+
+
+def _factor_labels(at) -> list[str]:
+    """Bar labels of the price-factor chart (the first chart in the app)."""
+    chart = (at.get("vega_lite_chart") or at.get("arrow_vega_lite_chart"))[0]
+    bars = next(t for t in (pa.ipc.open_stream(d.data.data).read_all() for d in chart.proto.datasets)
+                if "因素" in t.column_names)
+    return bars.column("因素").to_pylist()
+
+
+def test_road_deal_count_is_not_shown_as_zero_when_no_road_is_chosen():
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert "路段成交量（未指定路段）" in _factor_labels(at)
+    road = next(s for s in at.selectbox if s.label == "路名")
+    road.select("中山東路").run()
+    assert not at.exception
+    count = next(label for label in _factor_labels(at) if label.startswith("路段成交量"))
+    assert re.fullmatch(r"路段成交量（[1-9]\d* 筆）", count)
