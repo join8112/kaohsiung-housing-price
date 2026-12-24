@@ -12,6 +12,7 @@ DB_PATH = DATA_PROCESSED / "kaohsiung.db"
 CLEAN_PARQUET = DATA_PROCESSED / "kaohsiung_clean.parquet"
 RAW_PARQUET = DATA_PROCESSED / "kaohsiung_raw.parquet"
 PRESALE_PARQUET = DATA_PROCESSED / "kaohsiung_presale_raw.parquet"
+OUTLIER_PARQUET = DATA_PROCESSED / "kaohsiung_price_outliers.parquet"  # rows cut by the last cleaning step
 SQL_DIR = ROOT / "sql"
 MODELS_DIR = ROOT / "models"
 REPORTS = ROOT / "reports"
@@ -36,7 +37,7 @@ RESIDENTIAL_TYPES = {
 # Keywords in 備註 that mark non-arm's-length or otherwise non-comparable deals.
 SPECIAL_DEAL_KEYWORDS = [
     "親友", "員工", "特殊關係", "二親等", "親屬", "債權債務", "抵債",
-    "瑕疵", "凶宅", "非自然死亡",
+    "瑕疵", "凶宅", "兇宅", "兇殺", "非自然", "民情風俗",
     "法拍", "拍賣", "急買急賣", "政府機關", "公有", "地上權", "持分",
     "共有人", "毛胚", "含租約", "附租約", "建商與地主", "合建",
 ]
@@ -53,9 +54,11 @@ ADDITION_KEYWORDS = ["增建", "頂加", "頂樓加蓋", "未登記"]
 # over time without these records (see presale_contract in clean.py).
 PRESALE_NOTE_KEYWORD = "預售屋"
 
-# The open data has no 套房 (studio) records for Kaohsiung; studios show up as
-# apartments with 0 rooms.  Below this size (坪) they count as small units.
-STUDIO_MAX_PING = 20
+# The open data has no 套房 (studio) records for Kaohsiung.  Apartments with 0 rooms
+# below this size (坪) count as small units: they may be studios, or homes whose
+# layout was not filled in (only 7% have a bathroom recorded).  There are about 270
+# of them, and leaving them out does not change the policy estimates.
+NO_ROOM_SMALL_MAX_PING = 20
 
 # Central bank (央行) selective credit control timeline used in the policy study.
 POLICY_EVENTS = {

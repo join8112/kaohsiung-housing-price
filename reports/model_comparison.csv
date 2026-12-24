@@ -1,4 +1,4 @@
 model,MAPE_%,MdAPE_%,within_10%,within_20%,R2_log_unit_price,n
-Baseline: district × type median,29.58,18.62,30.3,52.8,0.312,7241.0
-"Hedonic OLS (+ road level, trend)",20.7,13.72,38.5,65.0,0.633,7241.0
-XGBoost,13.09,8.65,55.6,80.0,0.795,7241.0
+Baseline: district × type median,29.33,18.48,30.3,53.0,0.317,7211.0
+"Hedonic OLS (+ road level, trend)",20.25,13.56,39.4,65.7,0.642,7211.0
+XGBoost,12.94,8.39,56.5,80.6,0.798,7211.0

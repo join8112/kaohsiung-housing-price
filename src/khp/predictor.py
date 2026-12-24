@@ -12,6 +12,8 @@ the feature row the same way, matching training (see ``khp.features``):
   "what would this home sell for at today's price level".
 * The 80% interval uses the 10% / 90% quantiles of the test-period log residuals
   of the same building type (透天厝 and 公寓 are much harder to value than flats).
+* Without a land area, the district x type median is used, scaled to the home's floor
+  area: a 100 坪 flat owns more land than a 35 坪 one.
 * With parking="included" the price covers the parking space as well
   (``price_includes_parking``); otherwise it excludes it.
 """
@@ -35,6 +37,18 @@ ELEVATOR_BY_TYPE = {"大樓": True, "華廈": True, "公寓": False}
 MIN_CELL_DEALS = 20
 
 
+def scale_land_area(land, area, target_area, elasticity):
+    """Land area of a home of ``target_area``, given a typical home (``land``, ``area``)."""
+    return land * (target_area / area) ** elasticity
+
+
+def default_inputs(btype: str, rooms: float) -> dict[str, float]:
+    """Values for the inputs a visitor is not asked for, or may leave empty."""
+    return {"management": float(btype in ("大樓", "華廈")),
+            "elevator": float(ELEVATOR_BY_TYPE.get(btype, False)),
+            "partition": float(rooms > 0)}      # 77% of 0-room homes are recorded as not partitioned
+
+
 @dataclass(frozen=True)
 class HouseInput:
     district: str
@@ -47,7 +61,7 @@ class HouseInput:
     halls: int = 2
     baths: int = 2
     road: str | None = None
-    land_area_ping: float | None = None   # None -> district x type median
+    land_area_ping: float | None = None   # None -> default_land_area()
     parking: str = "none"            # none | separate | included
     management: bool | None = None   # None -> default by building type
     elevator: bool | None = None     # only used for 透天厝
@@ -84,11 +98,22 @@ class HousePricePredictor:
         r = self.roads.loc[self.roads["district"] == district, "road"].dropna()
         return sorted(r.unique().tolist())
 
-    def default_land_area(self, district: str, btype: str) -> float:
+    def default_land_area(self, district: str, btype: str, area_ping: float) -> float:
+        """Typical land area (坪) for a home of this floor area; citywide if the district has no such homes."""
         d = self.defaults[(self.defaults["district"] == district) & (self.defaults["btype"] == btype)]
-        if len(d) and pd.notna(d["land_area_ping"].iloc[0]):
-            return float(d["land_area_ping"].iloc[0])
-        return 10.0
+        land, area = (d[["land_area_ping", "area_ping"]].iloc[0] if len(d)
+                      else self.meta["land_default_by_btype"][btype])
+        return float(scale_land_area(land, area, area_ping, self.meta["land_elasticity_by_btype"][btype]))
+
+    def input_warning(self, h: HouseInput) -> str | None:
+        """Message when the home is unlike any home of its type in the training data."""
+        problems = []
+        for key, value, label, unit in (("total_floors", h.total_floors, "總樓層", "層"),
+                                        ("area_ping", h.area_ping, "建坪", "坪")):
+            lo, hi = self.meta["training_range_by_btype"][h.btype][key]
+            if not lo <= value <= hi:
+                problems.append(f"{label} {value:g} {unit}（一般為 {lo:g}–{hi:g} {unit}）")
+        return f"{h.btype}很少有這樣的條件：{'、'.join(problems)}，估價可靠度低" if problems else None
 
     def training_deals(self, district: str, btype: str) -> int:
         """Number of training deals of this building type in this district."""
@@ -122,7 +147,7 @@ class HousePricePredictor:
 
         land = h.land_area_ping
         if land is None:
-            land = self.default_land_area(h.district, h.btype)
+            land = self.default_land_area(h.district, h.btype, h.area_ping)
             notes["land_area_ping_default"] = round(land, 2)
 
         deals = self.training_deals(h.district, h.btype)
@@ -131,10 +156,15 @@ class HousePricePredictor:
                                      + (f"只有 {deals} 筆成交" if deals else "沒有任何成交")
                                      + "，估價是由其他物件推估，可靠度低")
 
+        warning = self.input_warning(h)
+        if warning:
+            notes["input_warning"] = warning
+
         is_house = h.btype == "透天厝"
         floor = np.nan if is_house or h.floor is None else float(h.floor)
-        elevator = bool(h.elevator) if is_house else ELEVATOR_BY_TYPE.get(h.btype, bool(h.elevator))
-        management = h.management if h.management is not None else h.btype in ("大樓", "華廈")
+        filled = default_inputs(h.btype, h.rooms)
+        elevator = bool(h.elevator) if is_house else filled["elevator"]
+        management = h.management if h.management is not None else filled["management"]
 
         row = {
             "district": h.district, "btype": h.btype,
@@ -143,9 +173,10 @@ class HousePricePredictor:
             "floor": floor, "total_floors": float(h.total_floors),
             "floor_ratio": np.nan if is_house else floor / h.total_floors,
             "rooms": float(h.rooms), "halls": float(h.halls), "baths": float(h.baths),
-            "elevator": float(elevator), "management": float(management), "partition": 1.0,
+            "elevator": float(elevator), "management": float(management), "partition": filled["partition"],
             "has_parking": float(h.parking != "none"),
             "parking_unpriced": float(h.parking == "included"),
+            "parking_in_area": 0.0,             # area_ping always excludes parking
             "has_addition": float(h.has_addition),
             "t": float(self.meta["t_latest"]), "road_te": float(road_te), "road_n": float(road_n),
         }

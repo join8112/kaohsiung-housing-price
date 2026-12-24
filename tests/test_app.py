@@ -36,6 +36,38 @@ def test_changing_total_floors_keeps_the_chosen_floor():
     assert _number(at, "所在樓層").value == 9
 
 
+def test_the_chosen_floor_survives_switching_the_building_type():
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    btype = lambda: next(s for s in at.selectbox if s.label == "建物型態")  # noqa: E731
+    _number(at, "所在樓層").set_value(12).run()
+    for other in ("透天厝", "公寓"):                # no floor input / at most 5 floors by default
+        btype().select(other).run()
+        btype().select("大樓").run()
+        assert not at.exception
+        assert _number(at, "所在樓層").value == 12, other
+
+
+def test_land_area_is_estimated_until_the_user_enters_one():
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    estimate = lambda: next(float(re.search(r"估算為 ([\d.]+) 坪", c.value)[1])  # noqa: E731
+                            for c in at.caption if "自動估算" in c.value)
+    small = estimate()
+    _number(at, "建坪（不含車位）").set_value(100.0).run()
+    assert estimate() > 2 * small
+    _number(at, "土地持分（坪）").set_value(20.0).run()
+    _number(at, "建坪（不含車位）").set_value(90.0).run()
+    assert not at.exception
+    assert _number(at, "土地持分（坪）").value == 20.0      # a value the user typed is kept
+    assert not any("自動估算為" in c.value for c in at.caption)
+
+
+def test_warns_about_an_unusual_home():
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.warning
+    _number(at, "總樓層").set_value(3).run()
+    assert "總樓層 3 層" in at.warning[0].value
+
+
 def test_total_price_label_says_whether_parking_is_included():
     at = AppTest.from_file(str(APP), default_timeout=120).run()
     assert "不含車位" in at.metric[1].label

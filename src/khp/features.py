@@ -11,7 +11,7 @@ CAT_FEATURES = ["district", "btype"]
 NUM_FEATURES = [
     "log_area", "log_land_area", "age_years", "floor", "total_floors", "floor_ratio",
     "rooms", "halls", "baths", "elevator", "management", "partition",
-    "has_parking", "parking_unpriced", "has_addition", "t", "road_te", "road_n",
+    "has_parking", "parking_unpriced", "parking_in_area", "has_addition", "t", "road_te", "road_n",
 ]
 FEATURES = CAT_FEATURES + NUM_FEATURES
 
@@ -22,6 +22,7 @@ LABELS = {
     "floor_ratio": "floor / total floors", "rooms": "bedrooms", "halls": "living rooms",
     "baths": "bathrooms", "elevator": "elevator", "management": "management committee",
     "partition": "partitioned", "has_parking": "has parking", "parking_unpriced": "parking not priced separately",
+    "parking_in_area": "floor area includes parking",
     "has_addition": "addition / rooftop extension",
     "t": "time (month index)", "road_te": "road price level", "road_n": "road deal count",
     "district": "district", "btype": "building type",
@@ -65,9 +66,10 @@ def add_basic_features(df: pd.DataFrame) -> pd.DataFrame:
     out["elevator"] = out["elevator"].fillna(0)
     out["management"] = out["management"].fillna(0)
     out["partition"] = out["partition"].fillna(0)
-    studio = out["btype"].eq("套房") | (out["rooms"].eq(0) & (out["area_ex_park_ping"] < config.STUDIO_MAX_PING))
+    no_room = out["btype"].eq("套房") | (out["rooms"].eq(0)
+                                       & (out["area_ex_park_ping"] < config.NO_ROOM_SMALL_MAX_PING))
     out["segment"] = np.select(
-        [studio | out["rooms"].between(1, 2), out["rooms"] >= 3],
+        [no_room | out["rooms"].between(1, 2), out["rooms"] >= 3],
         ["small", "family"], default="other")
     return out
 

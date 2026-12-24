@@ -14,13 +14,15 @@ import xgboost as xgb
 
 from . import config
 from .features import CAT_FEATURES, FEATURES, FLOOR_REF, RoadEncoder, add_basic_features, to_model_matrix
+from .predictor import default_inputs, scale_land_area
 
 VALID_START = pd.Timestamp("2025-07-01")
 TEST_START = pd.Timestamp("2026-01-01")
 
 HEDONIC_RHS = (
     f"log_area + log_land_area + age_years + I(age_years**2) + C(btype) + C(floor_cat, Treatment('{FLOOR_REF}'))"
-    " + rooms + baths + elevator + management + has_parking + parking_unpriced + has_addition"
+    " + rooms + baths + elevator + management + has_parking + parking_unpriced"
+    " + parking_in_area + has_addition"
     " + C(district)"
 )
 
@@ -37,11 +39,13 @@ PARAM_GRID = [
 
 
 # ---------------------------------------------------------------------------
+def _usable(path) -> pd.DataFrame:
+    df = add_basic_features(pd.read_parquet(path))
+    return df[df["age_years"].notna() & df[["rooms", "halls", "baths"]].notna().all(axis=1)]
+
+
 def load_model_data() -> pd.DataFrame:
-    df = pd.read_parquet(config.CLEAN_PARQUET)
-    df = add_basic_features(df)
-    ok = df["age_years"].notna() & df[["rooms", "halls", "baths"]].notna().all(axis=1)
-    df = df[ok]
+    df = _usable(config.CLEAN_PARQUET)
     n_deals = df.groupby("district")["district"].transform("size")
     return df[n_deals >= config.MIN_DISTRICT_DEALS].reset_index(drop=True)
 
@@ -95,6 +99,51 @@ def interval_table(test_out: pd.DataFrame) -> pd.DataFrame:
                      "coverage_holdout_%": coverage(resid[mask & ~first],
                                                     resid[mask & first].quantile([0.10, 0.90]).to_numpy())})
     return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Values the app and API fill in when the user leaves an input empty (see khp.predictor)
+def land_elasticity(df: pd.DataFrame) -> dict[str, float]:
+    """% change in land area per 1% change in floor area, within a district, per building type.
+
+    About 1 for flats (the land is split in proportion to floor area), well below 1 for 透天厝.
+    """
+    x = pd.DataFrame({"land": np.log(df["land_area_ping"]), "area": np.log(df["area_ex_park_ping"])})
+    x = x - x.groupby([df["district"], df["btype"]]).transform("mean")
+    by = df["btype"]
+    beta = (x["land"] * x["area"]).groupby(by).sum() / (x["area"] ** 2).groupby(by).sum()
+    return {k: round(float(v), 3) for k, v in beta.items()}
+
+
+def input_defaults(df: pd.DataFrame, by) -> pd.DataFrame:
+    return (df.groupby(by).agg(land_area_ping=("land_area_ping", "median"), area_ping=("area_ex_park_ping", "median"),
+                               total_floors=("total_floors", "median"), deals=("serial", "size")).reset_index())
+
+
+def as_entered_by_a_visitor(target: pd.DataFrame, train: pd.DataFrame) -> pd.DataFrame:
+    """Replace the inputs most visitors leave empty by the serving defaults, learned from ``train``."""
+    keys = ["district", "btype"]
+    cells = target[keys].merge(input_defaults(train, keys), on=keys, how="left")
+    types = target[["btype"]].merge(input_defaults(train, "btype"), on="btype", how="left")
+    beta = target["btype"].map(land_elasticity(train)).to_numpy()
+    land, area = (cells[c].fillna(types[c]).to_numpy() for c in ("land_area_ping", "area_ping"))
+    out = target.copy()
+    out["log_land_area"] = np.log1p(scale_land_area(land, area, out["area_ex_park_ping"].to_numpy(), beta))
+    filled = pd.DataFrame([default_inputs(b, r) for b, r in zip(out["btype"], out["rooms"])], index=out.index)
+    is_house = out["btype"] == "透天厝"         # visitors do say whether a house has an elevator
+    out["elevator"] = out["elevator"].where(is_house, filled["elevator"])
+    out["management"], out["partition"] = filled["management"], filled["partition"]
+    return out
+
+
+def training_range(df: pd.DataFrame) -> dict:
+    """Floors and floor area seen in training per building type (0.1% - 99.9% quantiles)."""
+    out = {}
+    for name, g in df.groupby("btype"):
+        floors, area = (g[c].quantile([0.001, 0.999]) for c in ("total_floors", "area_ex_park_ping"))
+        out[name] = {"total_floors": [int(np.floor(floors.iloc[0])), int(np.ceil(floors.iloc[1]))],
+                     "area_ping": [round(float(area.iloc[0]), 1), round(float(area.iloc[1]), 1)]}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +255,24 @@ def run(log=print) -> dict:
     metrics.to_csv(config.REPORTS / "model_comparison.csv")
     log("\n" + metrics.to_string())
 
+    # The headline numbers use the recorded inputs and skip price outliers, which can only
+    # be recognised from the actual price.  Show what each of these choices is worth.
+    def score(d):
+        d = enc_tv.transform(d)
+        return price_metrics(d["log_unit_price"].to_numpy(), model_tv.predict(to_model_matrix(d, categories)),
+                             d["area_ex_park_ping"].to_numpy())
+
+    outliers = _usable(config.OUTLIER_PARQUET)
+    outliers = outliers[(outliers["trade_date"] >= TEST_START) & outliers["district"].isin(categories["district"])]
+    default_metrics = score(as_entered_by_a_visitor(test, train_valid))
+    sensitivity = pd.DataFrame({
+        "published test set": results["XGBoost"],
+        "price outliers kept in": score(pd.concat([test, outliers])),
+        "optional inputs left at their defaults": default_metrics}).T
+    sensitivity.index.name = "evaluation"
+    sensitivity.to_csv(config.REPORTS / "test_sensitivity.csv")
+    log("\nXGBoost, other ways to score it\n" + sensitivity.to_string())
+
     # residual quantiles on the out-of-time test set -> prediction intervals for the app and API
     resid = test["log_unit_price"].to_numpy() - test_pred
     q10, q90 = np.quantile(resid, [0.10, 0.90])
@@ -226,10 +293,7 @@ def run(log=print) -> dict:
 
     road_table = enc_all.road_.reset_index()[["district", "road", "te", "count"]]
     road_table.to_csv(config.MODELS_DIR / "road_encoding.csv", index=False, encoding="utf-8-sig")
-    defaults = (full.groupby(["district", "btype"])
-                    .agg(land_area_ping=("land_area_ping", "median"),
-                         total_floors=("total_floors", "median"), deals=("serial", "size"))
-                    .reset_index())
+    defaults = input_defaults(full, ["district", "btype"])
     defaults.to_csv(config.MODELS_DIR / "district_defaults.csv", index=False, encoding="utf-8-sig")
 
     meta = {
@@ -246,9 +310,14 @@ def run(log=print) -> dict:
         "interval_log_resid_q10_q90": [float(q10), float(q90)],
         "interval_log_resid_by_btype": {r.btype: [float(r.q10), float(r.q90)] for r in intervals.itertuples()},
         "test_metrics": results["XGBoost"],
+        "test_metrics_default_inputs": default_metrics,
         "test_period_start": TEST_START.strftime("%Y-%m-%d"),
         # the "average home" behind the app's SHAP chart, so the baseline can be explained
         "typical_home": typical_home(df),
+        "land_elasticity_by_btype": land_elasticity(full),
+        "land_default_by_btype": {r.btype: [float(r.land_area_ping), float(r.area_ping)]
+                                  for r in input_defaults(full, "btype").itertuples()},
+        "training_range_by_btype": training_range(full),
     }
     (config.MODELS_DIR / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 

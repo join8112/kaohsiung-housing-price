@@ -84,6 +84,38 @@ def test_warns_when_district_has_no_deals_of_the_building_type():
     assert "沒有任何成交" in post(flat).json()["data_warning"]
 
 
+@pytest.mark.parametrize("change, message", [
+    ({"btype": "公寓", "total_floors": 30}, "總樓層 30 層"),
+    ({"btype": "透天厝", "total_floors": 40, "floor": None}, "總樓層 40 層"),
+    ({"btype": "大樓", "total_floors": 3, "floor": 2}, "總樓層 3 層"),
+    ({"btype": "公寓", "total_floors": 5, "floor": 3, "area_ping": 190}, "建坪 190 坪"),
+])
+def test_warns_about_homes_unlike_the_training_data(change, message):
+    assert post(CONDO).json()["input_warning"] is None
+    assert post(HOUSE).json()["input_warning"] is None
+    assert message in post({**CONDO, **change}).json()["input_warning"]
+
+
+def test_default_land_area_scales_with_floor_area():
+    small, large = (post({**CONDO, "area_ping": a}).json() for a in (35, 100))
+    ratio = large["land_area_ping_default"] / small["land_area_ping_default"]
+    assert 2.4 < ratio < 3.3                       # flats: close to 100 / 35
+    given = post({**CONDO, "area_ping": 100, "land_area_ping": large["land_area_ping_default"]}).json()
+    assert math.isclose(given["unit_price_10k_per_ping"], large["unit_price_10k_per_ping"], rel_tol=2e-3)
+
+
+def test_default_land_area_when_the_district_has_no_such_homes():
+    flat = {"district": "甲仙區", "btype": "公寓", "area_ping": 30, "age_years": 30, "total_floors": 5, "floor": 3}
+    citywide, typical_area = predictor.meta["land_default_by_btype"]["公寓"]
+    assert 0.5 * citywide < post(flat).json()["land_area_ping_default"] < 2 * citywide
+    assert 10 < typical_area < 60
+
+
+def test_home_without_rooms_is_not_assumed_to_be_partitioned():
+    row = lambda rooms: predictor.build_row(HouseRequest(**{**CONDO, "rooms": rooms}).to_input())[0]  # noqa: E731
+    assert row(3)["partition"] == 1 and row(0)["partition"] == 0
+
+
 def test_top_factors_multiply_to_the_prediction():
     """All factors, trade time included, take the baseline to the predicted unit price."""
     house = HouseRequest(**CONDO).to_input()

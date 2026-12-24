@@ -24,17 +24,22 @@ LABELS_ZH = {
     "age_years": "屋齡", "floor": "樓層", "total_floors": "總樓層", "floor_ratio": "樓層位置",
     "rooms": "房數", "halls": "廳數", "baths": "衛浴數", "elevator": "電梯", "management": "管理組織",
     "partition": "隔間", "has_parking": "車位", "parking_unpriced": "車位含在總價內",
+    "parking_in_area": "建坪含車位",
     "has_addition": "增建／頂樓加蓋", "t": "交易時間",
     "road_te": "路段行情", "road_n": "路段成交量",
 }
 
-def input_labels(row: dict, road: str, land: float) -> dict[str, str]:
+def remember_floor() -> None:
+    st.session_state["chosen_floor"] = st.session_state["floor"]
+
+
+def input_labels(row: dict, road: str) -> dict[str, str]:
     """Human-readable value of each model input, shown next to its bar in the chart."""
     yes_no = lambda v: "有" if v >= 0.5 else "無"  # noqa: E731
     floor = row["floor"]
     return {
         "district": row["district"], "btype": row["btype"],
-        "log_area": f"{np.exp(row['log_area']):.0f} 坪", "log_land_area": f"{land:.1f} 坪",
+        "log_area": f"{np.exp(row['log_area']):.0f} 坪", "log_land_area": f"{np.expm1(row['log_land_area']):.1f} 坪",
         "age_years": f"{row['age_years']:.0f} 年",
         "floor": "透天" if pd.isna(floor) else f"{floor:.0f}F",
         "total_floors": f"{row['total_floors']:.0f} 層",
@@ -43,6 +48,7 @@ def input_labels(row: dict, road: str, land: float) -> dict[str, str]:
         "elevator": yes_no(row["elevator"]), "management": yes_no(row["management"]),
         "partition": yes_no(row["partition"]), "has_parking": yes_no(row["has_parking"]),
         "parking_unpriced": "是" if row["parking_unpriced"] >= 0.5 else "否",
+        "parking_in_area": "是" if row["parking_in_area"] >= 0.5 else "否",
         "has_addition": yes_no(row["has_addition"]),
         "road_te": "行政區平均" if road == "（不指定）" else road,
         # without a road the model gets road_n = 0; "0 筆" would read as "no deals on this road"
@@ -76,7 +82,9 @@ st.caption(
     f"以內政部實價登錄 {meta['data_from'][:7]} 至 {meta['data_through'][:7]} 共 "
     f"{meta['n_training_rows']:,} 筆高雄住宅買賣訓練的 XGBoost 模型。"
     f"最新一段期間的樣本外測試：總價誤差中位數 {meta['test_metrics']['MdAPE_%']}%，"
-    f"{meta['test_metrics']['within_10%']}% 的物件誤差在 10% 以內。僅供參考，不構成估價報告。"
+    f"{meta['test_metrics']['within_10%']}% 的物件誤差在 10% 以內"
+    f"（未填土地持分時，誤差中位數約 {meta['test_metrics_default_inputs']['MdAPE_%']}%）。"
+    "僅供參考，不構成估價報告。"
 )
 
 tab_est, tab_market = st.tabs(["估價", "區域行情"])
@@ -99,10 +107,11 @@ with tab_est:
         else:
             c3, c4 = st.columns(2)
             total_floors = c3.number_input("總樓層", 1, 50, 15 if btype == "大樓" else 5)
-            # changing 總樓層 changes this widget's range, which would reset it to the
-            # default, so keep the chosen floor in session state (capped at the top floor)
-            st.session_state["floor"] = min(st.session_state.get("floor", 7), int(total_floors))
-            floor = c4.number_input("所在樓層", 1, int(total_floors), key="floor")
+            # Changing 總樓層 changes this widget's range, and 透天厝 hides it: both would
+            # reset it.  So the floor the user picked is kept under its own key, and only
+            # the displayed value is capped at the top floor.
+            st.session_state["floor"] = min(st.session_state.get("chosen_floor", 7), int(total_floors))
+            floor = c4.number_input("所在樓層", 1, int(total_floors), key="floor", on_change=remember_floor)
         c5, c6, c7 = st.columns(3)
         rooms = c5.number_input("房", 0, 8, 3)
         halls = c6.number_input("廳", 0, 5, 2)
@@ -113,9 +122,11 @@ with tab_est:
         elevator = st.checkbox("有電梯", value=elevator_default, disabled=btype in ("大樓", "華廈", "公寓"))
         addition = st.checkbox("有增建／頂樓加蓋／未登記空間", value=False)
         with st.expander("進階：土地持分"):
-            land_default = predictor.default_land_area(district, btype)
-            land = st.number_input("土地持分（坪）", 0.0, 200.0, round(land_default, 1), step=0.5,
-                                   help="預設為同行政區、同型態成交物件的中位數")
+            land = st.number_input("土地持分（坪）", 0.0, 200.0, None, step=0.5, key="land",
+                                   placeholder="留空則自動估算",
+                                   help="可在權狀或謄本上查到；留空則用同行政區、同型態的典型值，依建坪換算")
+            if land is None:
+                st.caption(f"目前自動估算為 {predictor.default_land_area(district, btype, area):.1f} 坪")
 
     # --- feature row and prediction: khp.predictor, shared with the API -------
     house = HouseInput(
@@ -141,6 +152,8 @@ with tab_est:
                  f"總價 **{interval['total_low']:,.0f} – {interval['total_high']:,.0f}** 萬元")
         if "data_warning" in result:
             st.warning(result["data_warning"] + "。")
+        if "input_warning" in result:
+            st.warning(result["input_warning"] + "。")
         if result["price_includes_parking"]:
             st.info("車位沒有分開計價時，單價和總價都包含車位價值，所以單價通常偏高。")
         if road != "（不指定）" and road_n < 20:
@@ -149,7 +162,7 @@ with tab_est:
         # SHAP: each bar = how far one input moves this home's price away from the
         # model's average valuation of all sold homes (the last column is that baseline).
         base_price = result["baseline_unit_price"]
-        values = input_labels(row, road, land)
+        values = input_labels(row, road)
         chart_df = pd.DataFrame({
             "因素": [f"{LABELS_ZH[f['feature']]}（{values[f['feature']]}）" for f in result["top_factors"]],
             "影響 %": [f["effect_pct"] for f in result["top_factors"]],

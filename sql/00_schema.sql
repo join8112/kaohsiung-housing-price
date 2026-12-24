@@ -10,7 +10,7 @@ CREATE TABLE transactions (
     year              INTEGER,
     btype             TEXT NOT NULL,      -- 大樓 / 華廈 / 公寓 / 透天厝 / 套房
     total_price       INTEGER,            -- NT$
-    price_ex_park     INTEGER,            -- NT$, separately priced parking removed
+    price_ex_park     INTEGER,            -- NT$, parking removed when its price and area are given
     unit_price        REAL,               -- 萬元 per 坪, excluding parking
     area_ex_park_ping REAL,
     land_area_ping    REAL,
@@ -23,7 +23,8 @@ CREATE TABLE transactions (
     elevator          INTEGER,
     management        INTEGER,
     has_parking       INTEGER,
-    parking_unpriced  INTEGER,
+    parking_unpriced  INTEGER,            -- 1 = price_ex_park still covers the parking space
+    parking_in_area   INTEGER,            -- 1 = no parking area given, area_ex_park_ping may contain it
     parking_price     INTEGER,
     presale_contract  INTEGER             -- 1 = pre-sale contract registered after completion (trade date = contract date)
 );

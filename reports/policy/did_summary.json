@@ -3,19 +3,19 @@
     "2022-01-01",
     "2026-03-19"
   ],
-  "n_deals":61318,
+  "n_deals":61183,
   "n_districts_volume":21,
   "price_did_small_x_post":{
-    "coef":0.0236,
-    "se":0.0034,
+    "coef":0.0255,
+    "se":0.0033,
     "p_value":0.0,
-    "pct_effect":2.4,
+    "pct_effect":2.6,
     "ci95_pct":[
-      1.7,
-      3.1
+      1.9,
+      3.3
     ],
     "wild_cluster_bootstrap":{
-      "t_stat":6.891,
+      "t_stat":7.7,
       "p_value":0.001,
       "reps":999,
       "clusters":30,
@@ -23,97 +23,97 @@
     }
   },
   "price_did_trend_adjusted":{
-    "coef":0.0048,
-    "se":0.0094,
-    "p_value":0.6092,
-    "pct_effect":0.5,
+    "coef":0.0079,
+    "se":0.0079,
+    "p_value":0.314,
+    "pct_effect":0.8,
     "ci95_pct":[
-      -1.4,
-      2.3
+      -0.7,
+      2.4
     ]
   },
   "volume_did_small_x_post":{
-    "coef":0.1688,
-    "se":0.0755,
-    "p_value":0.0254,
-    "pct_effect":18.4,
+    "coef":0.1678,
+    "se":0.0756,
+    "p_value":0.0265,
+    "pct_effect":18.3,
     "ci95_pct":[
-      2.1,
-      37.3
+      2.0,
+      37.2
     ]
   },
   "volume_did_trend_adjusted":{
-    "coef":0.0734,
-    "se":0.1507,
-    "p_value":0.6261,
-    "pct_effect":7.6,
+    "coef":0.0716,
+    "se":0.1511,
+    "p_value":0.6358,
+    "pct_effect":7.4,
     "ci95_pct":[
-      -19.9,
-      44.6
+      -20.1,
+      44.5
     ]
   },
   "price_pretrend_test":{
     "pre_period_dummies":9,
-    "wald_chi2":35.59,
-    "p_value_chi2":0.000046793,
-    "F":3.95,
+    "wald_chi2":44.53,
+    "p_value_chi2":0.0000011264,
+    "F":4.95,
     "df":[
       9,
       29
     ],
-    "p_value_F":0.0022344834
+    "p_value_F":0.0004568958
   },
   "volume_pretrend_test":{
     "pre_period_dummies":9,
-    "wald_chi2":47.66,
-    "p_value_chi2":0.0000002951,
-    "F":5.3,
+    "wald_chi2":48.29,
+    "p_value_chi2":0.0000002256,
+    "F":5.37,
     "df":[
       9,
       20
     ],
-    "p_value_F":0.0009360394
+    "p_value_F":0.0008638493
   },
   "including_presale_contracts":{
-    "n_deals":77641,
+    "n_deals":78330,
     "price_did_small_x_post":{
-      "coef":0.031,
-      "se":0.006,
+      "coef":0.0304,
+      "se":0.0058,
       "p_value":0.0,
       "pct_effect":3.1,
       "ci95_pct":[
         1.9,
-        4.4
+        4.3
       ]
     },
     "price_did_trend_adjusted":{
-      "coef":0.0164,
-      "se":0.0102,
-      "p_value":0.1065,
-      "pct_effect":1.7,
+      "coef":0.0147,
+      "se":0.009,
+      "p_value":0.1013,
+      "pct_effect":1.5,
       "ci95_pct":[
-        -0.4,
-        3.7
+        -0.3,
+        3.3
       ]
     },
     "volume_did_small_x_post":{
-      "coef":-0.0171,
-      "se":0.0848,
-      "p_value":0.8403,
-      "pct_effect":-1.7,
+      "coef":-0.0411,
+      "se":0.0912,
+      "p_value":0.6523,
+      "pct_effect":-4.0,
       "ci95_pct":[
-        -16.7,
-        16.1
+        -19.7,
+        14.8
       ]
     },
     "volume_did_trend_adjusted":{
-      "coef":-0.1131,
-      "se":0.1806,
-      "p_value":0.531,
-      "pct_effect":-10.7,
+      "coef":-0.0626,
+      "se":0.166,
+      "p_value":0.7062,
+      "pct_effect":-6.1,
       "ci95_pct":[
-        -37.3,
-        27.2
+        -32.2,
+        30.1
       ]
     }
   }

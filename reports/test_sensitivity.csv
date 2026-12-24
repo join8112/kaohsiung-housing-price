@@ -1,0 +1,4 @@
+evaluation,MAPE_%,MdAPE_%,within_10%,within_20%,R2_log_unit_price,n
+published test set,12.94,8.39,56.5,80.6,0.798,7211.0
+price outliers kept in,13.74,8.55,55.7,79.9,0.775,7339.0
+optional inputs left at their defaults,13.27,8.72,55.3,80.0,0.779,7211.0
