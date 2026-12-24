@@ -5,7 +5,7 @@ Design (exposure-based difference-in-differences / event study)
 The 7th wave of the central bank's selective credit controls (effective
 2024-09-20) cut loan-to-value limits for second homes, third-plus homes and
 corporate buyers, and removed grace periods for owners buying again.  Buyers
-of small units (1–2 bedrooms, open-plan studios) are disproportionately investors and
+of small units (1–2 bedrooms, or 0 rooms recorded and under 20 坪) are disproportionately investors and
 second-home buyers, whereas 3+ bedroom flats are mostly bought by owner-
 occupiers (first-time buyers, and 新青安 subsidised loans, were exempt).
 
@@ -59,7 +59,7 @@ REF = -1                       # 2024Q2
 POST_START = pd.Timestamp("2024-10-01")
 
 CONTROLS = ("log_area + age_years + I(age_years**2) + C(btype) + C(floor_cat)"
-            " + baths + management + has_parking + parking_unpriced + has_addition")
+            " + baths + management + has_parking + parking_unpriced + parking_in_area + has_addition")
 
 
 def policy_sample(include_presale: bool = False) -> pd.DataFrame:

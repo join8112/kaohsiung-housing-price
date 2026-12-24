@@ -107,14 +107,16 @@ def parse_trade_counts(text) -> tuple[float, float, float]:
     return tuple(out)
 
 
-_ROAD_RE = re.compile(r"區(.+?(?:大道|路|街))([一二三四五六七八九十]+段)?")
+# "路街?" / "街路?": 鐵路街 and 中路街 are street names, not 鐵路 and 中路
+_ROAD_RE = re.compile(r"區(.+?(?:大道|路街?|街路?))([一二三四五六七八九十]+段)?")
+_REPEATED_CITY_RE = re.compile(r"^高雄市[^市區]{1,3}區(?=高雄市)")
 
 
 def extract_road(address) -> str | None:
     """'高雄市三民區建工路601巷1~30號' -> '建工路'; keeps 段 when present."""
     if not isinstance(address, str):
         return None
-    m = _ROAD_RE.search(to_halfwidth(address))
+    m = _ROAD_RE.search(_REPEATED_CITY_RE.sub("", to_halfwidth(address)))
     if not m:
         return None
     road = m.group(1)
@@ -133,8 +135,25 @@ def short_building_type(raw) -> str | None:
     return None
 
 
+def release_quarter(df: pd.DataFrame) -> pd.Series:
+    """Quarter in which each row's season file was released, read from the trade dates.
+
+    At least 10% of a season file is dated in its own quarter, so the 99th percentile
+    of its dates falls in that quarter.  The maximum does not work: one mistyped date
+    (113S1 has a deal "traded" on 2024-12-13) would move it.
+    """
+    dates = df["trade_date"]
+    last = dates.groupby(df["source_file"]).quantile(0.99, interpolation="higher")
+    return df["source_file"].map(last).dt.to_period("Q")
+
+
+def drop_impossible_dates(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop deals dated after the quarter in which they were published (typing errors)."""
+    return df[df["trade_date"].dt.to_period("Q") <= release_quarter(df)]
+
+
 def drop_open_quarter(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop deals dated in the newest calendar quarter, which is still being registered.
+    """Drop deals dated in the newest released quarter, which is still being registered.
 
     Deals are published after the title transfer, so a release holds only about
     0% / 11% / 50% of the final number of deals of the last / middle / first month
@@ -142,7 +161,7 @@ def drop_open_quarter(df: pd.DataFrame) -> pd.DataFrame:
     113S1-114S4).  Left in, a month with one deal can set the price index and the
     price level (t) used by the valuation model.
     """
-    newest = df["trade_date"].max().to_period("Q")
+    newest = release_quarter(df).max()
     return df[df["trade_date"] < newest.start_time]
 
 
@@ -153,7 +172,13 @@ def _num(s: pd.Series) -> pd.Series:
 # ---------------------------------------------------------------------------
 # Main cleaning routine
 # ---------------------------------------------------------------------------
-def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFrame, pd.DataFrame]:
+def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01",
+                keep_outliers: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return (clean sales, cleaning log).
+
+    With keep_outliers=True the unit-price outliers stay in, marked price_outlier = 1,
+    so the model can also be scored on deals this filter would hide (see modeling.run).
+    """
     log: list[dict] = []
 
     def step(name: str, frame: pd.DataFrame) -> pd.DataFrame:
@@ -182,6 +207,9 @@ def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFr
     df = df[df["trade_date"] >= pd.Timestamp(start)]
     df = step(f"trade date on/after {start}", df)
 
+    df = drop_impossible_dates(df)
+    df = step("drop trade dates later than the release that contains them (typing errors)", df)
+
     df = drop_open_quarter(df)
     df = step("drop the newest quarter (deals still being registered)", df)
 
@@ -209,13 +237,26 @@ def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFr
     df["parking_area_m2"] = df["parking_area_m2"].fillna(0)
     df["parking_price"] = df["parking_price"].fillna(0)
 
+    # building sold without its land (leased from the city or another owner): about half price
+    df = df[df["land_area_m2"] > 0]
+    df = step("drop homes sold without land (leased land)", df)
+
     df["area_ex_park_ping"] = (df["building_area_m2"] - df["parking_area_m2"]) * config.PING_PER_M2
     df["land_area_ping"] = df["land_area_m2"] * config.PING_PER_M2
-    df["price_ex_park"] = df["total_price"] - df["parking_price"]
     df["has_parking"] = ((df["parking_area_m2"] > 0) | (df["n_parking"] > 0)
                          | df["parking_type"].fillna("").ne("")).astype(int)
-    # parking included in the deal but not priced separately: price per ping is inflated
-    df["parking_unpriced"] = ((df["has_parking"] == 1) & (df["parking_price"] <= 0)).astype(int)
+    # Parking can only be taken out when both its price and its area are given:
+    #   parking_unpriced = 1  the price covers the parking space as well
+    #   parking_in_area  = 1  no parking area is given, so the building area may contain it
+    # With a parking price but no area, subtracting only the price would understate the
+    # unit price by about 17%, so such deals keep the full price (both flags = 1).
+    # The flags matter separately: unit prices are ~24% higher than without parking when
+    # only the price covers it, but ~2% when the area does too.
+    area_known = df["parking_area_m2"] > 0
+    separable = area_known & (df["parking_price"] > 0)
+    df["price_ex_park"] = df["total_price"] - df["parking_price"].where(separable, 0)
+    df["parking_unpriced"] = ((df["has_parking"] == 1) & ~separable).astype(int)
+    df["parking_in_area"] = ((df["has_parking"] == 1) & ~area_known).astype(int)
 
     valid = (df["area_ex_park_ping"].between(5, 300) & (df["price_ex_park"] > 300_000))
     df = df[valid]
@@ -227,7 +268,11 @@ def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFr
     df["completion_date"] = df["completion_roc"].map(parse_roc_date)
     df["age_years"] = (df["trade_date"] - df["completion_date"]).dt.days / 365.25
     df.loc[df["age_years"].between(-3, 0), "age_years"] = 0.0  # handed over right after completion
-    df.loc[df["age_years"] < -3, "age_years"] = np.nan
+    # a pre-sale contract can be signed any time before completion; for other deals a
+    # completion date more than 3 years after the sale is an error
+    before = df["age_years"] < -3
+    df.loc[before & (df["presale_contract"] == 1), "age_years"] = 0.0
+    df.loc[before & (df["presale_contract"] == 0), "age_years"] = np.nan
 
     floors = df["floor_text"].map(parse_floor)
     df["floor"] = [f[0] for f in floors]
@@ -255,8 +300,9 @@ def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFr
     med = grp.transform("median")
     mad = grp.transform(lambda s: (s - s.median()).abs().median()) * 1.4826
     z = (df["log_unit_price"] - med) / mad.replace(0, np.nan)
-    df = df[z.abs().fillna(0) <= 3.5]
-    df = step("drop unit-price outliers (|robust z| > 3.5 within district × type)", df)
+    df["price_outlier"] = (z.abs().fillna(0) > 3.5).astype(int)
+    kept = step("drop unit-price outliers (|robust z| > 3.5 within district × type)", df[df["price_outlier"] == 0])
+    df = df if keep_outliers else kept
 
     keep = [
         "serial", "district", "road", "address", "trade_date", "ym", "quarter", "year", "t",
@@ -265,8 +311,8 @@ def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFr
         "area_ex_park_ping", "land_area_ping", "building_area_m2", "main_area_m2", "balcony_area_m2",
         "age_years", "floor", "total_floors", "floor_ratio", "n_floors_transferred", "whole_building",
         "rooms", "halls", "baths", "partition", "elevator", "management",
-        "has_parking", "parking_unpriced", "has_addition", "parking_type", "parking_price", "n_parking",
-        "presale_contract",
+        "has_parking", "parking_unpriced", "parking_in_area", "has_addition", "parking_type", "parking_price", "n_parking",
+        "presale_contract", "price_outlier",
         "note", "source_file",
     ]
     out = df[[c for c in keep if c in df.columns]].sort_values("trade_date").reset_index(drop=True)
@@ -275,8 +321,11 @@ def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFr
 
 def main() -> None:
     raw = pd.read_parquet(config.RAW_PARQUET)
-    clean, log = clean_sales(raw)
+    everything, log = clean_sales(raw, keep_outliers=True)
+    is_outlier = everything["price_outlier"] == 1
+    clean = everything[~is_outlier].reset_index(drop=True)
     clean.to_parquet(config.CLEAN_PARQUET, index=False)
+    everything[is_outlier].reset_index(drop=True).to_parquet(config.OUTLIER_PARQUET, index=False)
     log.to_csv(config.REPORTS / "cleaning_log.csv", index=False)
     print(log.to_string(index=False))
     print(f"\nclean rows: {len(clean):,}  ({clean['trade_date'].min():%Y-%m} – {clean['trade_date'].max():%Y-%m})")

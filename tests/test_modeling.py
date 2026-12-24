@@ -3,7 +3,7 @@ import pandas as pd
 import patsy
 
 from khp.features import FLOOR_REF, add_basic_features
-from khp.modeling import HEDONIC_RHS, interval_table
+from khp.modeling import HEDONIC_RHS, as_entered_by_a_visitor, interval_table, land_elasticity
 
 
 def _homes(n: int = 600, seed: int = 0) -> pd.DataFrame:
@@ -17,6 +17,7 @@ def _homes(n: int = 600, seed: int = 0) -> pd.DataFrame:
         "whole_building": house.astype(int), "rooms": rng.integers(0, 6, n), "halls": rng.integers(0, 3, n),
         "baths": rng.integers(1, 4, n), "elevator": rng.integers(0, 2, n), "management": rng.integers(0, 2, n),
         "partition": 1, "has_parking": rng.integers(0, 2, n), "parking_unpriced": rng.integers(0, 2, n),
+        "parking_in_area": rng.integers(0, 2, n),
         "has_addition": rng.integers(0, 2, n),
     })
 
@@ -48,3 +49,14 @@ def test_interval_table_is_calibrated_per_building_type():
     t = interval_table(test).set_index("btype")
     assert t.loc["大樓", "coverage_pooled_%"] > 88 and t.loc["透天厝", "coverage_pooled_%"] < 65
     assert t["coverage_holdout_%"].between(74, 86).all()
+
+
+def test_default_land_area_grows_with_floor_area():
+    """Flats own land in proportion to floor area; the default must recover each home's true share."""
+    train = _homes(4000).assign(serial="x", total_floors=10)
+    train["land_area_ping"] = np.where(train["btype"] == "透天厝", 20.0, 0.15 * train["area_ex_park_ping"])
+    beta = land_elasticity(train)
+    assert abs(beta["大樓"] - 1) < 0.01 and abs(beta["透天厝"]) < 0.01
+    homes = add_basic_features(train.iloc[:200])
+    filled = as_entered_by_a_visitor(homes, train)
+    assert np.allclose(filled["log_land_area"], homes["log_land_area"], atol=0.01)

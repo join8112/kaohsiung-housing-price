@@ -1,21 +1,22 @@
 feature,label,mean_abs_shap
-age_years,building age,0.19415541
-district,district,0.086918995
-road_te,road price level,0.072525345
-log_area,floor area (log 坪),0.05678941
-t,time (month index),0.056489773
-floor,floor,0.04375754
-log_land_area,land share (log 坪),0.037945464
-btype,building type,0.028734026
-parking_unpriced,parking not priced separately,0.026119547
-total_floors,total floors,0.019782862
-road_n,road deal count,0.014817123
-baths,bathrooms,0.0141087165
-floor_ratio,floor / total floors,0.011703812
-has_parking,has parking,0.009046989
-has_addition,addition / rooftop extension,0.007918005
-elevator,elevator,0.0068359813
-halls,living rooms,0.0064100074
-rooms,bedrooms,0.005933234
-management,management committee,0.0015929668
-partition,partitioned,0.00023898254
+age_years,building age,0.19187026
+district,district,0.08284305
+road_te,road price level,0.073392086
+t,time (month index),0.056037273
+log_area,floor area (log 坪),0.051643245
+floor,floor,0.039784938
+log_land_area,land share (log 坪),0.035124358
+parking_unpriced,parking not priced separately,0.025526457
+total_floors,total floors,0.02500937
+has_parking,has parking,0.01564375
+floor_ratio,floor / total floors,0.0150456745
+btype,building type,0.014628253
+baths,bathrooms,0.014207444
+road_n,road deal count,0.013493201
+elevator,elevator,0.012170857
+parking_in_area,floor area includes parking,0.008963965
+has_addition,addition / rooftop extension,0.007910446
+halls,living rooms,0.005999469
+rooms,bedrooms,0.005657788
+management,management committee,0.0019078742
+partition,partitioned,0.00022390609

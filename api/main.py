@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT / "src"))  # make `khp` importable without installin
 
 from khp.predictor import HouseInput, HousePricePredictor  # noqa: E402
 
-API_VERSION = "1.1.0"
+API_VERSION = "1.2.0"
 MAX_BATCH = 100
 
 predictor = HousePricePredictor(os.environ.get("MODEL_DIR", ROOT / "models"))
@@ -42,7 +42,8 @@ app = FastAPI(
         "高雄市住宅估價 API。模型為 XGBoost，以內政部實價登錄 "
         f"{predictor.meta['data_from'][:7]}–{predictor.meta['data_through'][:7]} 共 "
         f"{predictor.meta['n_training_rows']:,} 筆交易訓練；2026 年樣本外測試總價誤差中位數 "
-        f"{predictor.meta['test_metrics']['MdAPE_%']}%。價格單位：萬元，面積單位：坪。"
+        f"{predictor.meta['test_metrics']['MdAPE_%']}%（未填土地持分、管理組織時約 "
+        f"{predictor.meta['test_metrics_default_inputs']['MdAPE_%']}%）。價格單位：萬元，面積單位：坪。"
         "僅供參考，不構成不動產估價報告。"
     ),
 )
@@ -85,7 +86,7 @@ class HouseRequest(BaseModel):
     baths: int = Field(default=2, ge=0, le=6)
     road: str | None = Field(default=None, description="路名；不填或不在訓練資料中則用行政區平均行情")
     land_area_ping: float | None = Field(default=None, ge=0, le=200,
-                                         description="土地持分（坪）；不填用同區同型態中位數")
+                                         description="土地持分（坪）；不填則用同區同型態的典型值，依建坪換算")
     parking: Literal["none", "separate", "included"] = Field(
         default="none", description="none 無車位／separate 車位分開計價／included 車位含在總價內")
     management: bool | None = Field(default=None, description="有無管理組織；不填依型態預設")
@@ -130,6 +131,7 @@ class Prediction(BaseModel):
     road_used: str | None = Field(description="實際用到的路段行情；null 表示用行政區平均")
     road_warning: str | None = None
     data_warning: str | None = Field(default=None, description="該行政區、該型態的訓練資料太少時的提醒")
+    input_warning: str | None = Field(default=None, description="總樓層或建坪超出該型態常見範圍時的提醒")
     land_area_ping_default: float | None = Field(default=None, description="未提供土地持分時填入的預設值")
     baseline_unit_price: float | None = Field(default=None, description="SHAP 基準：模型對全部成交物件的平均估價")
     top_factors: list[Factor] | None = None
@@ -163,6 +165,7 @@ def model_info() -> dict:
         "n_training_rows": m["n_training_rows"],
         "test_period_start": m["test_period_start"],
         "test_metrics": m["test_metrics"],
+        "test_metrics_default_inputs": m["test_metrics_default_inputs"],
         "features": m["features"],
         "n_estimators": m["n_estimators"],
     }
