@@ -97,7 +97,7 @@ The clean data is loaded into SQLite (`src/khp/database.py`); six queries in `sq
 A raw median moves with the mix of homes sold; in early 2024, for instance, a wave of newly completed buildings pushed it up. The hedonic regression puts log unit price on area, age, type, floor, layout, parking, additions, district and **month fixed effects** (errors clustered by district, R² = 0.69). The month effects trace the quality-adjusted price level.
 
 - The quality-adjusted index rose **31%** from 2022-01 to its September 2024 peak; the raw median was briefly 40% above its 2022-01 level in July 2024, the excess being mostly a composition effect from new buildings.
-- After September 2024 the index was broadly flat: about 6% below the peak at end-2025 and 3% below in June 2026.
+- After September 2024 the index was broadly flat: about 6% below the peak at end-2025 and 3.5% below in June 2026.
 - Existing-home deals (excluding pre-sale contracts) fell from about 2,800 a month in the first half of 2024 to about 1,150 from 2025 on, down 59%. Counting pre-sale contracts would turn that into 68%, but the extra drop is only recent contracts that have not been published yet.
 - Other coefficients: about −2.7% per year of building age (with a quadratic term); high-rises about +42% and townhouses about +56% over walk-ups (same area and age, against a walk-up flat on floors 2–3); additions about +8%.
 
@@ -203,7 +203,7 @@ streamlit run app/streamlit_app.py
 
 ## 7. Valuation API (FastAPI + Docker)
 
-The same model served as a REST API, so other systems (or a reviewer with `curl`) can call it, with interactive docs.
+The same model served as a REST API, so other systems can call it, with interactive docs.
 
 **Live: https://kaohsiung-housing-price.onrender.com/docs** (Render free tier, deployed from the Dockerfile and redeployed on every commit to main; it sleeps after 15 minutes idle, so the first request can take 30–60 seconds)
 
