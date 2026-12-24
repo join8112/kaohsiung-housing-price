@@ -133,6 +133,19 @@ def short_building_type(raw) -> str | None:
     return None
 
 
+def drop_open_quarter(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop deals dated in the newest calendar quarter, which is still being registered.
+
+    Deals are published after the title transfer, so a release holds only about
+    0% / 11% / 50% of the final number of deals of the last / middle / first month
+    of its own quarter, against 82% or more for every earlier month (measured on
+    113S1-114S4).  Left in, a month with one deal can set the price index and the
+    price level (t) used by the valuation model.
+    """
+    newest = df["trade_date"].max().to_period("Q")
+    return df[df["trade_date"] < newest.start_time]
+
+
 def _num(s: pd.Series) -> pd.Series:
     return pd.to_numeric(s.astype(str).str.replace(",", "").str.strip(), errors="coerce")
 
@@ -169,6 +182,10 @@ def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFr
     df = df[df["trade_date"] >= pd.Timestamp(start)]
     df = step(f"trade date on/after {start}", df)
 
+    df = drop_open_quarter(df)
+    df = step("drop the newest quarter (deals still being registered)", df)
+
+    df["presale_contract"] = df["note"].fillna("").str.contains(config.PRESALE_NOTE_KEYWORD).astype(int)
     df["has_addition"] = df["note"].fillna("").str.contains("|".join(config.ADDITION_KEYWORDS)).astype(int)
 
     pattern = "|".join(config.SPECIAL_DEAL_KEYWORDS)
@@ -249,6 +266,7 @@ def clean_sales(raw: pd.DataFrame, start: str = "2022-01-01") -> tuple[pd.DataFr
         "age_years", "floor", "total_floors", "floor_ratio", "n_floors_transferred", "whole_building",
         "rooms", "halls", "baths", "partition", "elevator", "management",
         "has_parking", "parking_unpriced", "has_addition", "parking_type", "parking_price", "n_parking",
+        "presale_contract",
         "note", "source_file",
     ]
     out = df[[c for c in keep if c in df.columns]].sort_values("trade_date").reset_index(drop=True)

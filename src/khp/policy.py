@@ -5,7 +5,7 @@ Design (exposure-based difference-in-differences / event study)
 The 7th wave of the central bank's selective credit controls (effective
 2024-09-20) cut loan-to-value limits for second homes, third-plus homes and
 corporate buyers, and removed grace periods for owners buying again.  Buyers
-of small units (studios, 1–2 bedrooms) are disproportionately investors and
+of small units (1–2 bedrooms, open-plan studios) are disproportionately investors and
 second-home buyers, whereas 3+ bedroom flats are mostly bought by owner-
 occupiers (first-time buyers, and 新青安 subsidised loans, were exempt).
 
@@ -16,6 +16,12 @@ exposed), within the same district and month, before and after 2024Q3:
   month FE + small × event-quarter dummies (reference quarter 2024Q2);
 * volume: Poisson regression (PPML) of deal counts by district × segment ×
   quarter with district×quarter and district×segment fixed effects.
+
+Pre-sale contracts are left out of the main sample.  They carry the contract date
+but are only published after completion, about seven quarters later, so the
+post-period is missing most of its own; and because they are twice as common
+among small units, that gap alone would look like a fall in small-unit volume.
+Estimates with them included are reported as a robustness check.
 
 The window ends on 2026-03-19, the day before the first easing.  Standard
 errors are clustered by district.  This identifies a *differential* effect
@@ -56,8 +62,10 @@ CONTROLS = ("log_area + age_years + I(age_years**2) + C(btype) + C(floor_cat)"
             " + baths + management + has_parking + parking_unpriced + has_addition")
 
 
-def policy_sample() -> pd.DataFrame:
+def policy_sample(include_presale: bool = False) -> pd.DataFrame:
     df = add_basic_features(pd.read_parquet(config.CLEAN_PARQUET))
+    if not include_presale:
+        df = df[df["presale_contract"] == 0]
     df = df[df["btype"].isin(["大樓", "華廈", "公寓", "套房"])
             & df["segment"].isin(["small", "family"])
             & df["age_years"].notna()
@@ -175,15 +183,22 @@ def volume_panel(df: pd.DataFrame, min_deals: int = 150) -> pd.DataFrame:
     counts["small"] = (counts["segment"] == "small").astype(int)
     counts["rel"] = [(p - EVENT_Q).n for p in counts["q"]]
     counts["dq"] = counts["district"] + "_" + counts["q"].astype(str)
-    counts["ds"] = counts["district"] + "_" + counts["segment"]
+    # a district-quarter without any deal says nothing about small vs family (its fixed
+    # effect is minus infinity) and stops the Poisson fit from converging
+    counts = counts[counts.groupby("dq")["deals"].transform("sum") > 0].reset_index(drop=True)
     # 2026Q1 is cut at 03-19: fine, district×quarter FE absorb the shorter quarter for both segments
     return counts
+
+
+# district×quarter + district×segment fixed effects.  small:C(district) is the second
+# set without the dummies that C(dq) already spans, so the design has full rank.
+VOLUME_FE = "C(dq) + small:C(district)"
 
 
 def volume_event_study(panel: pd.DataFrame):
     p = panel.copy()
     dummies = _rel_dummies(p)
-    formula = "deals ~ " + " + ".join(n for _, n in dummies) + " + C(dq) + C(ds)"
+    formula = "deals ~ " + " + ".join(n for _, n in dummies) + " + " + VOLUME_FE
     fit = smf.glm(formula, data=p, family=sm.families.Poisson()).fit(
         cov_type="cluster", cov_kwds={"groups": pd.factorize(p["district"])[0]})
     rows = [{"rel": REF, "coef": 0.0, "se": 0.0}]
@@ -196,10 +211,12 @@ def volume_event_study(panel: pd.DataFrame):
     return es, fit
 
 
-def volume_did(panel: pd.DataFrame):
+def volume_did(panel: pd.DataFrame, trend: bool = False):
     p = panel[(panel["rel"] < 0) | (panel["rel"] >= 1)].copy()   # drop the 2024Q3 transition quarter
     p["small_post"] = ((p["rel"] >= 1) & (p["small"] == 1)).astype(int)
-    fit = smf.glm("deals ~ small_post + C(dq) + C(ds)", data=p, family=sm.families.Poisson()).fit(
+    p["small_trend"] = p["small"] * p["rel"]
+    formula = "deals ~ small_post + " + ("small_trend + " if trend else "") + VOLUME_FE
+    fit = smf.glm(formula, data=p, family=sm.families.Poisson()).fit(
         cov_type="cluster", cov_kwds={"groups": pd.factorize(p["district"])[0]})
     return fit
 
@@ -248,6 +265,11 @@ def run(log=print) -> dict:
     es_vol, fit_vol = volume_event_study(panel)
     es_vol.to_csv(out_dir / "event_study_volume.csv", index=False)
     did_vol = volume_did(panel)
+    did_vol_trend = volume_did(panel, trend=True)
+
+    # robustness: the same estimates with the (right-censored) pre-sale contracts included
+    df_all = policy_sample(include_presale=True)
+    panel_all = volume_panel(df_all)
 
     summary = {
         "window": [str(WINDOW_START.date()), str((WINDOW_END - pd.Timedelta(days=1)).date())],
@@ -256,8 +278,16 @@ def run(log=print) -> dict:
         "price_did_small_x_post": {**_summ(did_price, "small_post"), "wild_cluster_bootstrap": wcb},
         "price_did_trend_adjusted": _summ(did_price_trend, "small_post"),
         "volume_did_small_x_post": _summ(did_vol, "small_post"),
+        "volume_did_trend_adjusted": _summ(did_vol_trend, "small_post"),
         "price_pretrend_test": pretrend_test(fit_price),
         "volume_pretrend_test": pretrend_test(fit_vol),
+        "including_presale_contracts": {
+            "n_deals": int(len(df_all)),
+            "price_did_small_x_post": _summ(price_did(df_all), "small_post"),
+            "price_did_trend_adjusted": _summ(price_did(df_all, trend=True), "small_post"),
+            "volume_did_small_x_post": _summ(volume_did(panel_all), "small_post"),
+            "volume_did_trend_adjusted": _summ(volume_did(panel_all, trend=True), "small_post"),
+        },
     }
     pd.Series(summary).to_json(out_dir / "did_summary.json", force_ascii=False, indent=2)
     log(pd.Series(summary).to_string())

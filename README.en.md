@@ -13,9 +13,9 @@ An analysis of Kaohsiung house prices from 2022 to 2026 using Taiwan's public ac
 
 | | Result |
 |---|---|
-| **Valuation accuracy** | On new 2026 deals, XGBoost has a **median error of 8.9%** on total price, with 80% of homes within ±20% (hedonic model 14.0%, baseline 18.9%) |
+| **Valuation accuracy** | On new 2026 deals, XGBoost has a **median error of 8.7%** on total price, with 80% of homes within ±20% (hedonic model 13.7%, baseline 18.6%) |
 | **Price trend** | Quality-adjusted prices rose **31%** from 2022-01 to the September 2024 peak and have been flat to slightly down since |
-| **Credit controls** | **No robust evidence** that small units were hit harder. Small units appear to gain 3.2% relative to family homes, but most of that reflects a trend that began before the controls; net of it the effect is +1.7% and not significant. Volumes show no difference either |
+| **Credit controls** | **No robust evidence** that small units were hit harder. Small units appear to gain 2.4% in price and 18% in volume relative to family homes, but neither satisfies parallel trends before the controls; net of the existing trends the effects are +0.5% and +7.6%, neither significant |
 
 ### What the project covers
 
@@ -53,22 +53,25 @@ Every cleaning step is logged (`reports/cleaning_log.csv`):
 
 | Step | Rows left | Removed |
 |---|---:|---:|
-| Raw Kaohsiung records (de-duplicated) | 199,457 | |
-| Keep sales that include a building (drop land-only / parking-only) | 160,929 | 38,528 |
-| Keep residential types (high-rise, mid-rise, walk-up, townhouse, studio) | 160,882 | 47 |
-| Keep single-building deals | 159,665 | 1,217 |
-| Trade date on/after 2022-01-01 | 128,684 | 30,981 |
-| Drop non-arm's-length deals flagged in the notes (related parties, defects, foreclosures, partial shares, …) | 113,248 | 15,436 |
-| Drop commercial / industrial main use | 110,383 | 2,865 |
-| Area 5–300 ping, price > NT$300k | 110,098 | 285 |
-| Drop outliers (robust z of log unit price > 3.5 within district × type) | **108,063** | 2,035 |
+| Raw Kaohsiung records (de-duplicated) | 199,465 | |
+| Keep sales that include a building (drop land-only / parking-only) | 160,937 | 38,528 |
+| Keep residential types (high-rise, mid-rise, walk-up, townhouse) | 160,890 | 47 |
+| Keep single-building deals | 159,673 | 1,217 |
+| Trade date on/after 2022-01-01 | 128,692 | 30,981 |
+| Drop the newest quarter (2026Q3, still being registered) | 127,560 | 1,132 |
+| Drop non-arm's-length deals flagged in the notes (related parties, defects, foreclosures, partial shares, …) | 112,325 | 15,235 |
+| Drop commercial / industrial main use | 109,502 | 2,823 |
+| Area 5–300 ping, price > NT$300k | 109,221 | 281 |
+| Drop outliers (robust z of log unit price > 3.5 within district × type) | **107,182** | 2,039 |
 
 Key decisions:
 
 - **Unit price** = (total price − separately priced parking) ÷ (building area − parking area), in NT$10k per ping (3.3 m²). When parking is included but not priced separately (46% of deals with parking) the deal is kept and flagged with `parking_unpriced`.
 - **Building additions are not "special" deals.** Notes mentioning additions, rooftop extensions or unregistered space originally caused the deal to be dropped. Checking the real data showed this removed 17,039 ordinary deals, including **about half of all townhouse sales**. They are now kept and flagged with `has_addition` (about +8% in the hedonic model).
+- **The newest quarter is dropped.** Deals are registered after the title transfer, so a release holds only about 50%, 11% and 0% of the final number of deals for the three months of its own quarter, against 82% or more for earlier months (measured on releases 113S1–114S4). Left in, a month with a single deal would set the price index and the "current price level" used for valuations.
+- **Pre-sale contracts are flagged.** Records noted as pre-sale contracts (18%) carry the contract date but are published about seven quarters later on average, so recent ones are not in the data yet. Their prices are usable, but **volumes over time are only comparable without them** (`presale_contract`).
 - **Data-quality checks:** road names parsed for 98.9% of (partly masked) addresses; building age missing for 0.9%; median unit price 28.6 (NT$10k/ping), 86% between 15 and 45.
-- Four mountain districts with 7 deals in four years are left out of modelling (too few to estimate a district effect).
+- Four mountain districts with 8 deals in four years are left out of modelling (too few to estimate a district effect).
 
 ## 2. SQL analysis
 
@@ -90,10 +93,11 @@ The clean data is loaded into SQLite (`src/khp/database.py`); six queries in `sq
 A raw median moves with the mix of homes sold; in early 2024, for instance, a wave of newly completed buildings pushed it up. The hedonic regression puts log unit price on area, age, type, floor, layout, parking, additions, district and **month fixed effects** (errors clustered by district, R² = 0.69). The month effects trace the quality-adjusted price level.
 
 - The quality-adjusted index rose **31%** from 2022-01 to its September 2024 peak; the raw median was briefly 43% above its 2022-01 level in June 2024, the excess being mostly a composition effect from new buildings.
-- After September 2024 the index was broadly flat and by end-2025 sat about 6% below the peak. Monthly deals fell from 3,000–4,000 in early 2024 to about 1,200.
-- Other coefficients: about −2.9% per year of building age (with a quadratic term); high-rises about +45% over walk-ups; additions about +8%.
+- After September 2024 the index was broadly flat: about 6% below the peak at end-2025 and 3% below in June 2026.
+- Existing-home deals (excluding pre-sale contracts) fell from about 2,800 a month in the first half of 2024 to about 1,150 from 2025 on, down 59%. Counting pre-sale contracts would turn that into 68%, but the extra drop is only recent contracts that have not been published yet.
+- Other coefficients: about −2.9% per year of building age (with a quadratic term); high-rises about +45% and townhouses about +54% over walk-ups (same area and age, against a walk-up flat on floors 2–3); additions about +8%.
 
-> Note: deals are registered only after the title transfer, so the last one or two months (2026-07 and 08) are incomplete; treat their index values with caution.
+> Note: the index ends in 2026-06; 2026Q3 is still being registered and is left out. About 80% of the June 2026 deals are in, so that month's volume will still rise a little.
 
 ![Age and price](reports/figures/03_age_curve.png)
 
@@ -103,9 +107,9 @@ A raw median moves with the mix of homes sold; in early 2024, for instance, a wa
 
 | Split | Period | Rows | Used for |
 |---|---|---:|---|
-| Train | 2022-01 – 2025-06 | 92,377 | Fitting |
-| Validation | 2025-07 – 2025-12 | 6,576 | Tuning, early stopping |
-| Test | 2026-01 – 2026-08 | 8,102 | Scored once at the end |
+| Train | 2022-01 – 2025-06 | 92,362 | Fitting |
+| Validation | 2025-07 – 2025-12 | 6,575 | Tuning, early stopping |
+| Test | 2026-01 – 2026-06 | 7,241 | Scored once at the end |
 
 Features: area, age, floor, layout, parking, additions, district, time, and a **road price level**: the smoothed (m-estimate, m = 20) mean log unit price of each (district, road), computed out-of-fold (5 folds) on the training data so a deal never sees its own price (no target leakage).
 
@@ -113,13 +117,24 @@ Test-period results (errors measured on total price):
 
 | Model | MdAPE | MAPE | Within ±10% | Within ±20% | R² (log unit price) |
 |---|---:|---:|---:|---:|---:|
-| Baseline: district × type median, last 12 months | 18.9% | 30.1% | 29.7% | 52.0% | 0.31 |
-| Hedonic OLS (+ road level, time trend) | 14.0% | 21.1% | 37.9% | 64.4% | 0.63 |
-| **XGBoost** | **8.9%** | **13.3%** | **54.9%** | **80.3%** | **0.80** |
+| Baseline: district × type median, last 12 months | 18.6% | 29.6% | 30.3% | 52.8% | 0.31 |
+| Hedonic OLS (+ road level, time trend) | 13.7% | 20.7% | 38.5% | 65.0% | 0.63 |
+| **XGBoost** | **8.7%** | **13.1%** | **55.6%** | **80.0%** | **0.80** |
 
 ![Model comparison](reports/figures/04_model_comparison.png)
 
-SHAP values show building age matters most, followed by district, road price level and time:
+**The 80% prediction interval is set per building type** (`reports/interval_coverage.csv`). Townhouses and walk-ups are much harder to value than high-rise flats, so one shared error range is too wide for the latter and too narrow for the former:
+
+| Type | Test deals | Error range (10th / 90th percentile) | Coverage, one shared range | Coverage, per type* |
+|---|---:|---:|---:|---:|
+| High-rise (大樓) | 4,064 | −12% / +16% | 89.7% | 80.0% |
+| Mid-rise (華廈) | 831 | −17% / +17% | 84.8% | 75.6% |
+| Townhouse (透天厝) | 1,680 | −26% / +38% | 62.6% | 82.0% |
+| Walk-up (公寓) | 666 | −30% / +33% | 58.6% | 75.7% |
+
+\* Range set on the first half of the test period and checked on the second half; the target is 80%.
+
+SHAP values show building age matters most, followed by district, road price level, area and time:
 
 ![SHAP](reports/figures/07_shap_summary.png)
 
@@ -127,7 +142,9 @@ SHAP values show building age matters most, followed by district, road price lev
 
 **Background.** In mid-August 2024 the central bank asked banks to cap property lending. On **2024-09-20 the 7th round of selective credit controls** took effect: the loan-to-value cap for second homes fell to 50% nationwide, owners buying again lost interest-only grace periods, and third-plus homes and corporate buyers were capped at 30%. On 2026-03-20 the second-home cap was eased to 60%.
 
-**Design.** The controls target second-home buyers and investors, who disproportionately buy small units. So **small units** (studios or 1–2 bedrooms, more exposed) are compared with **family units** (3+ bedrooms, mostly owner-occupiers; first-time buyers and the subsidised youth mortgage were exempt) before and after the controls. Sample: apartments only, 2022-01-01 to 2026-03-19 (the day before the first easing), 77,353 deals.
+**Design.** The controls target second-home buyers and investors, who disproportionately buy small units. So **small units** (1–2 bedrooms, or open-plan studios with 0 rooms under 20 ping, more exposed) are compared with **family units** (3+ bedrooms, mostly owner-occupiers; first-time buyers and the subsidised youth mortgage were exempt) before and after the controls. Sample: existing-home apartment sales, 2022-01-01 to 2026-03-19 (the day before the first easing), 61,318 deals.
+
+**Why pre-sale contracts are excluded.** Before the controls they were 35% of small-unit records but only 16% of family-unit records, and most of those signed after the controls have not been published yet. Left in, that data gap alone would make small-unit volume look lower.
 
 - Price: log unit price with hedonic controls, district and month fixed effects, and small × quarter dummies (reference 2024Q2).
 - Volume: deal counts by district × segment × quarter, Poisson pseudo-maximum likelihood (PPML) with district × quarter and district × segment fixed effects.
@@ -138,15 +155,18 @@ SHAP values show building age matters most, followed by district, road price lev
 
 | Test | Estimate | Inference |
 |---|---|---|
-| Price DiD (small × post) | +3.2% (95% CI 2.0 to 4.4%) | Cluster SE p < 0.001; wild cluster bootstrap p = 0.007 |
-| Price pre-trend (9 pre-period dummies jointly) | F(9, 29) = 5.86 | **p ≈ 0.0001: parallel trends rejected** |
-| Price DiD with a small-unit linear trend | +1.7% (95% CI −0.3 to 3.7%) | **p ≈ 0.10, not significant** |
-| Volume DiD (PPML) | −1.8% (95% CI −17 to 16%) | p = 0.83, not significant |
-| Volume pre-trend | F(9, 21) = 1.95 | p ≈ 0.10 |
+| Price DiD (small × post) | +2.4% (95% CI 1.7 to 3.1%) | Cluster SE p < 0.001; wild cluster bootstrap p = 0.001 |
+| Price pre-trend (9 pre-period dummies jointly) | F(9, 29) = 3.95 | **p ≈ 0.002: parallel trends rejected** |
+| Price DiD with a small-unit linear trend | +0.5% (95% CI −1.4 to 2.3%) | **p ≈ 0.61, not significant** |
+| Volume DiD (PPML) | +18.4% (95% CI 2.1 to 37.3%) | Cluster SE p = 0.025 |
+| Volume pre-trend | F(9, 20) = 5.30 | **p ≈ 0.001: parallel trends rejected** |
+| Volume DiD with a small-unit linear trend | +7.6% (95% CI −20 to 45%) | **p ≈ 0.63, not significant** |
 
-**Interpretation.** The plain DiD suggests small units gained 3.2% relative to family units after the controls. But the event study shows small units were about 2–3% behind in early 2022 and had been catching up well before the controls, so **parallel trends fails**. Net of that pre-existing trend the effect falls to 1.7% and is not significant. Conclusion: **no robust evidence that the credit controls had a differential effect on small-unit prices or volumes.**
+**Interpretation.** Had the controls hit small units harder, their prices and volumes should have fallen relative to family units. The plain DiD points the other way: +2.4% in price and +18% in volume. Neither number can be read as an effect of the controls, though. The event study shows small-unit prices were about 2–3% behind in early 2022 and had been catching up well before the controls, and small-unit volume had already jumped in 2024Q2. **Parallel trends fails for both**, and net of the existing trends the effects are +0.5% and +7.6%, neither significant. Conclusion: **no robust evidence that the credit controls hit small-unit prices or volumes harder.**
 
-**Inference with few clusters.** There are only 30 districts (22 in the volume panel), and cluster-robust Wald tests over-reject with few clusters. So the study also reports:
+**Robustness: with pre-sale contracts included** (77,641 deals) the price DiD is +3.1%, or +1.7% with the trend (p ≈ 0.11). The volume DiD becomes −1.7% (p = 0.84), about 20 points below the existing-home estimate; that difference reflects the data gap described above.
+
+**Inference with few clusters.** There are only 30 districts (21 in the volume panel), and cluster-robust Wald tests over-reject with few clusters. So the study also reports:
 
 - pre-trend tests with an F distribution and G − 1 denominator degrees of freedom;
 - a wild cluster restricted bootstrap p-value (Webb six-point weights, 999 replications) for the price DiD (Cameron, Gelbach & Miller 2008; Roodman et al. 2019), implemented in `policy.wild_cluster_bootstrap` with unit tests.
@@ -161,7 +181,7 @@ SHAP values show building age matters most, followed by district, road price lev
 
 **Live: https://kaohsiung-housing-price.streamlit.app/** (Streamlit Community Cloud; the app sleeps when idle, so the first load can take a few tens of seconds)
 
-`app/streamlit_app.py`: choose district, road, type, area, age, floor, layout, parking and additions to get a valuation, an 80% prediction interval (from the 10th/90th percentiles of test-period log residuals) and a SHAP breakdown of what drives the price. A second tab shows local market statistics.
+`app/streamlit_app.py`: choose district, road, type, area, age, floor, layout, parking and additions to get a valuation, an 80% prediction interval (from the 10th/90th percentiles of test-period log residuals of the same building type) and a SHAP breakdown of what drives the price. A warning appears when the district has fewer than 20 training deals of that type. A second tab shows local market statistics.
 
 ![Web app](reports/figures/09_app.png)
 
@@ -203,16 +223,17 @@ curl -X POST https://kaohsiung-housing-price.onrender.com/predict -H 'Content-Ty
 
 ```json
 {
-  "unit_price_10k_per_ping": 26.79,
-  "total_price_10k": 937.7,
-  "interval_80": {"unit_low": 22.04, "unit_high": 32.86, "total_low": 771.3, "total_high": 1150.1},
+  "unit_price_10k_per_ping": 27.37,
+  "total_price_10k": 958.1,
+  "price_includes_parking": false,
+  "interval_80": {"unit_low": 24.01, "unit_high": 31.85, "total_low": 840.3, "total_high": 1114.9},
   "road_used": "中山東路",
-  "baseline_unit_price": 26.64,
-  "top_factors": [{"feature": "age_years", "effect_pct": 9.94}, {"feature": "district", "effect_pct": -4.38}]
+  "baseline_unit_price": 26.65,
+  "top_factors": [{"feature": "age_years", "effect_pct": 8.03}, {"feature": "t", "effect_pct": 7.48}]
 }
 ```
 
-Prices are in NT$10k, areas in ping. `top_factors` are SHAP values: how much each input moves the unit price above or below the model's average valuation of all homes sold.
+Prices are in NT$10k, areas in ping (some fields omitted above). `price_includes_parking` is `true` only when `parking` is `included`: unit and total price then cover the parking space too. `top_factors` are SHAP values: how much each input moves the unit price above or below the model's average valuation of all homes sold; `t` is the gap between today's price level and the average over the whole data period. `data_warning` is set when the district has very few training deals of that building type.
 
 ## 8. Reproduce
 
@@ -237,7 +258,7 @@ src/khp/
   clean.py                 parse ROC dates, Chinese floor numbers, road names; filters, outliers, cleaning log
   database.py              load SQLite, run sql/
   features.py              features, out-of-fold road target encoding
-  modeling.py              hedonic model and price index; baseline / OLS / XGBoost comparison
+  modeling.py              hedonic model and price index; baseline / OLS / XGBoost comparison; prediction intervals
   policy.py                event study, DiD, wild cluster bootstrap
   plots.py                 report figures
   predictor.py             serving layer shared by the API and the app (loads the model, builds features, SHAP)
@@ -246,7 +267,7 @@ app/streamlit_app.py       valuation web app
 api/main.py                FastAPI valuation API; api/requirements.txt is the container's minimal deps
 Dockerfile, render.yaml    container build and Render deployment config
 .github/workflows/ci.yml   CI: pytest plus build image, start container, hit /predict
-tests/                     unit tests (parsers, wild cluster bootstrap, API)
+tests/                     unit tests (cleaning rules, design matrix and intervals, policy study, API, app)
 models/, reports/          trained model, tables and figures
 ```
 

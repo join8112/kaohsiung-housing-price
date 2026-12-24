@@ -46,6 +46,7 @@ def input_labels(row: dict, road: str, land: float) -> dict[str, str]:
         "has_addition": yes_no(row["has_addition"]),
         "road_te": "行政區平均" if road == "（不指定）" else road,
         "road_n": f"{row['road_n']:.0f} 筆",
+        "t": meta["data_through"][:7],
     }
 
 
@@ -97,13 +98,16 @@ with tab_est:
         else:
             c3, c4 = st.columns(2)
             total_floors = c3.number_input("總樓層", 1, 50, 15 if btype == "大樓" else 5)
-            floor = c4.number_input("所在樓層", 1, int(total_floors), min(7, int(total_floors)))
+            # changing 總樓層 changes this widget's range, which would reset it to the
+            # default, so keep the chosen floor in session state (capped at the top floor)
+            st.session_state["floor"] = min(st.session_state.get("floor", 7), int(total_floors))
+            floor = c4.number_input("所在樓層", 1, int(total_floors), key="floor")
         c5, c6, c7 = st.columns(3)
-        rooms = c5.number_input("房", 0, 8, 1 if btype == "套房" else 3)
-        halls = c6.number_input("廳", 0, 5, 1 if btype == "套房" else 2)
-        baths = c7.number_input("衛", 0, 6, 1 if btype == "套房" else 2)
+        rooms = c5.number_input("房", 0, 8, 3)
+        halls = c6.number_input("廳", 0, 5, 2)
+        baths = c7.number_input("衛", 0, 6, 2)
         parking = st.radio("車位", ["無", "有，分開計價", "有，含在總價內"], horizontal=True)
-        management = st.checkbox("有管理組織", value=btype in ("大樓", "華廈", "套房"))
+        management = st.checkbox("有管理組織", value=btype in ("大樓", "華廈"))
         elevator_default = btype in ("大樓", "華廈")
         elevator = st.checkbox("有電梯", value=elevator_default, disabled=btype in ("大樓", "華廈", "公寓"))
         addition = st.checkbox("有增建／頂樓加蓋／未登記空間", value=False)
@@ -123,32 +127,31 @@ with tab_est:
     )
     row, _ = predictor.build_row(house)
     road_n = row["road_n"]
-    dm = predictor.matrix([row])
-    pred_log = float(predictor.booster.predict(dm)[0])
-    q10, q90 = meta["interval_log_resid_q10_q90"]
-    unit, lo, hi = np.exp(pred_log), np.exp(pred_log + q10), np.exp(pred_log + q90)
+    result = predictor.predict([house], top_k=8)[0]
+    interval = result["interval_80"]
+    parking_note = "含車位" if result["price_includes_parking"] else "不含車位"
 
     with right:
         st.subheader("估價結果")
         m1, m2 = st.columns(2)
-        m1.metric("預估單價（萬元／坪）", f"{unit:,.1f}", help="不含車位")
-        m2.metric("預估總價（萬元，不含車位）", f"{unit * area:,.0f}")
-        st.write(f"80% 區間：單價 **{lo:,.1f} – {hi:,.1f}** 萬元／坪，總價 **{lo * area:,.0f} – {hi * area:,.0f}** 萬元")
-        if parking == "有，含在總價內":
-            st.info("車位沒有分開計價時，單價會包含車位價值，所以通常偏高。")
+        m1.metric("預估單價（萬元／坪）", f"{result['unit_price_10k_per_ping']:,.1f}", help=parking_note)
+        m2.metric(f"預估總價（萬元，{parking_note}）", f"{result['total_price_10k']:,.0f}")
+        st.write(f"80% 區間：單價 **{interval['unit_low']:,.1f} – {interval['unit_high']:,.1f}** 萬元／坪，"
+                 f"總價 **{interval['total_low']:,.0f} – {interval['total_high']:,.0f}** 萬元")
+        if "data_warning" in result:
+            st.warning(result["data_warning"] + "。")
+        if result["price_includes_parking"]:
+            st.info("車位沒有分開計價時，單價和總價都包含車位價值，所以單價通常偏高。")
         if road != "（不指定）" and road_n < 20:
             st.warning(f"{road} 的成交筆數較少（{road_n:.0f} 筆），路段行情已向行政區平均收斂。")
 
         # SHAP: each bar = how far one input moves this home's price away from the
         # model's average valuation of all sold homes (the last column is that baseline).
-        contribs = predictor.booster.predict(dm, pred_contribs=True)[0]
-        base_price = float(np.exp(contribs[-1]))
-        contrib = pd.Series(contribs[:-1], index=meta["features"]).drop("t")
-        top = contrib.reindex(contrib.abs().sort_values(ascending=False).index).head(8)
+        base_price = result["baseline_unit_price"]
         values = input_labels(row, road, land)
         chart_df = pd.DataFrame({
-            "因素": [f"{LABELS_ZH[f]}（{values[f]}）" for f in top.index],
-            "影響 %": 100 * (np.exp(top.to_numpy()) - 1),
+            "因素": [f"{LABELS_ZH[f['feature']]}（{values[f['feature']]}）" for f in result["top_factors"]],
+            "影響 %": [f["effect_pct"] for f in result["top_factors"]],
         })
         chart_df["方向"] = np.where(chart_df["影響 %"] >= 0, "讓價格較高", "讓價格較低")
 
@@ -169,7 +172,8 @@ with tab_est:
             + (f"（這些物件平均屋齡約 {typical['mean_age_years']:.0f} 年、坪數中位數約 {typical['median_area_ping']:.0f} 坪）"
                if typical else "")
             + "。正值代表這個條件讓價格高於基準，負值代表低於基準。例如屋齡比平均新，屋齡這一項就是正的；"
-              "屋齡越大，這一項越低。各項影響是相乘疊加，不是直接相加。"
+              "屋齡越大，這一項越低。「交易時間」是目前行情和整段資料期間平均行情的差距。"
+              "圖中只列影響最大的 8 項；各項影響是相乘疊加，不是直接相加。"
         )
 
 with tab_market:

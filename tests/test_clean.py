@@ -2,7 +2,7 @@ import math
 
 import pandas as pd
 
-from khp.clean import (chinese_to_int, extract_road, parse_floor, parse_roc_date,
+from khp.clean import (chinese_to_int, clean_sales, extract_road, parse_floor, parse_roc_date,
                        parse_total_floors, parse_trade_counts, short_building_type)
 
 
@@ -58,3 +58,28 @@ def test_short_building_type():
     assert short_building_type("住宅大樓(11層含以上有電梯)") == "大樓"
     assert short_building_type("套房(1房1廳1衛)") == "套房"
     assert short_building_type("店面(店鋪)") is None
+
+
+def _raw_row(serial: str, trade_date: str, note: str = "") -> dict:
+    return {
+        "serial": serial, "district": "鳳山區", "target": "房地(土地+建物)", "address": "高雄市鳳山區光遠路１號",
+        "land_area_m2": "20", "urban_zone": "住", "trade_date_roc": trade_date, "trade_counts": "土地1建物1車位0",
+        "floor_text": "五層", "total_floors_text": "十五層", "building_type_raw": "住宅大樓(11層含以上有電梯)",
+        "main_use": "住家用", "completion_roc": "1000101", "building_area_m2": "100", "rooms": "3", "halls": "2",
+        "baths": "2", "partition": "有", "management": "有", "total_price": "9000000", "parking_type": "",
+        "parking_area_m2": "0", "parking_price": "0", "note": note, "elevator": "有", "source_file": "115S3.zip",
+    }
+
+
+def test_clean_sales_drops_the_newest_quarter_and_flags_presale_contracts():
+    raw = pd.DataFrame([
+        _raw_row("a", "1130315", "預售屋、或土地及建物分件登記案件；"),
+        _raw_row("b", "1150630"),
+        _raw_row("c", "1150701"),   # first day of the newest quarter
+        _raw_row("d", "1150922"),   # a lone deal in the newest month
+    ])
+    clean, log = clean_sales(raw)
+    assert clean["serial"].tolist() == ["a", "b"]
+    assert clean["presale_contract"].tolist() == [1, 0]
+    step = log[log["step"].str.startswith("drop the newest quarter")]
+    assert step["removed"].item() == 2
