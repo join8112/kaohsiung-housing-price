@@ -13,13 +13,16 @@ Endpoints
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +30,7 @@ sys.path.insert(0, str(ROOT / "src"))  # make `khp` importable without installin
 
 from khp.predictor import HouseInput, HousePricePredictor  # noqa: E402
 
-API_VERSION = "1.0.0"
+API_VERSION = "1.1.0"
 MAX_BATCH = 100
 
 predictor = HousePricePredictor(os.environ.get("MODEL_DIR", ROOT / "models"))
@@ -45,9 +48,27 @@ app = FastAPI(
 )
 
 
+def _json_safe(value):
+    """NaN and Infinity are not valid JSON: turn them into strings."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    # FastAPI's own handler echoes the rejected input, so a NaN in the body would
+    # crash the error response itself (500 instead of 422)
+    return JSONResponse(status_code=422, content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
+
+
 # --------------------------------------------------------------------- schemas
 class HouseRequest(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [{
+    model_config = ConfigDict(allow_inf_nan=False, json_schema_extra={"examples": [{
         "district": "鳳山區", "btype": "大樓", "area_ping": 35, "age_years": 10,
         "total_floors": 15, "floor": 7, "rooms": 3, "halls": 2, "baths": 2,
         "road": "中山東路", "parking": "separate",
@@ -101,11 +122,14 @@ class Interval(BaseModel):
 
 
 class Prediction(BaseModel):
-    unit_price_10k_per_ping: float = Field(description="預估單價（萬元／坪，不含車位）")
-    total_price_10k: float = Field(description="預估總價（萬元，不含車位）")
-    interval_80: Interval = Field(description="80% 預測區間")
+    unit_price_10k_per_ping: float = Field(description="預估單價（萬元／坪）；是否含車位價值見 price_includes_parking")
+    total_price_10k: float = Field(description="預估總價（萬元）；是否含車位價值見 price_includes_parking")
+    price_includes_parking: bool = Field(
+        description="true 表示價格已含車位（parking 為 included）；false 表示不含車位")
+    interval_80: Interval = Field(description="80% 預測區間（依建物型態分別計算）")
     road_used: str | None = Field(description="實際用到的路段行情；null 表示用行政區平均")
     road_warning: str | None = None
+    data_warning: str | None = Field(default=None, description="該行政區、該型態的訓練資料太少時的提醒")
     land_area_ping_default: float | None = Field(default=None, description="未提供土地持分時填入的預設值")
     baseline_unit_price: float | None = Field(default=None, description="SHAP 基準：模型對全部成交物件的平均估價")
     top_factors: list[Factor] | None = None

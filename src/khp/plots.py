@@ -59,8 +59,12 @@ def market_overview(index: pd.DataFrame):
     ax1.set_ylabel(f"Index ({d['ym'].iloc[0]} = 100)")
     ax1.set_title("Kaohsiung residential prices and deal volume")
     ax1.legend(loc="upper left", fontsize=9, frameon=False)
-    ax2.bar(d["date"], d["deals"], width=25, color=BLUE, alpha=0.55)
+    ax2.bar(d["date"], d["deals_excl_presale"], width=25, color=BLUE, alpha=0.6, label="Existing homes")
+    ax2.bar(d["date"], d["deals"] - d["deals_excl_presale"], bottom=d["deals_excl_presale"], width=25,
+            color=GREY, alpha=0.35, label="Pre-sale contracts (recent ones not published yet)")
     ax2.set_ylabel("Deals per month")
+    ax2.set_ylim(0, d["deals"].max() * 1.35)  # room for the legend and event labels
+    ax2.legend(loc="upper left", fontsize=8, frameon=False)
     _events(ax2)
     for ax in (ax1,):
         for k in ("moral_suasion", "wave7", "easing_2026_03"):
@@ -144,7 +148,7 @@ def segment_volume(seg: pd.DataFrame):
         y = (100 * g["deals"] / base).rolling(3, min_periods=1).mean()
         ax.plot(g["date"], y, lw=2, label=segment, color=ORANGE if segment.startswith("small") else BLUE)
     ax.set_ylabel("Deals, 3-month avg (2024H1 = 100)")
-    ax.set_title("Deal volume by unit size")
+    ax.set_title("Deal volume by unit size (existing homes, excl. pre-sale contracts)")
     ax.legend(frameon=False)
     _events(ax)
     _save(fig, "06_segment_volume.png")

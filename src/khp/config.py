@@ -46,6 +46,17 @@ SPECIAL_DEAL_KEYWORDS = [
 # are kept and flagged with has_addition instead of being dropped.
 ADDITION_KEYWORDS = ["增建", "頂加", "頂樓加蓋", "未登記"]
 
+# 備註 "預售屋、或土地及建物分件登記案件": a pre-sale contract that was only registered
+# once the building was finished.  The trade date is the contract date, on average
+# about seven quarters before the record is published, so recent months do not
+# contain theirs yet.  Prices are fine to use, but deal counts are only comparable
+# over time without these records (see presale_contract in clean.py).
+PRESALE_NOTE_KEYWORD = "預售屋"
+
+# The open data has no 套房 (studio) records for Kaohsiung; studios show up as
+# apartments with 0 rooms.  Below this size (坪) they count as small units.
+STUDIO_MAX_PING = 20
+
 # Central bank (央行) selective credit control timeline used in the policy study.
 POLICY_EVENTS = {
     "moral_suasion": pd.Timestamp("2024-08-15"),  # 央行道德勸說銀行自主控管不動產貸款總量（8 月中旬）

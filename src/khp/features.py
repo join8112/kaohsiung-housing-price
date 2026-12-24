@@ -28,9 +28,16 @@ LABELS = {
 }
 
 
+# Reference level of floor_cat in the regressions.
+FLOOR_REF = "2-3F"
+
+
 def floor_category(row) -> str:
-    if row["btype"] == "透天厝" or row.get("whole_building", 0) == 1:
-        return "whole building / 透天"
+    # 透天厝 are sold as whole buildings, which C(btype) already captures.  A level of
+    # their own would be perfectly collinear with it and split the effect between
+    # the two dummies, so they get the reference level (no separate floor effect).
+    if row["btype"] == "透天厝":
+        return FLOOR_REF
     f = row["floor"]
     if pd.isna(f):
         return "unknown"
@@ -58,8 +65,9 @@ def add_basic_features(df: pd.DataFrame) -> pd.DataFrame:
     out["elevator"] = out["elevator"].fillna(0)
     out["management"] = out["management"].fillna(0)
     out["partition"] = out["partition"].fillna(0)
+    studio = out["btype"].eq("套房") | (out["rooms"].eq(0) & (out["area_ex_park_ping"] < config.STUDIO_MAX_PING))
     out["segment"] = np.select(
-        [out["btype"].eq("套房") | out["rooms"].between(1, 2), out["rooms"] >= 3],
+        [studio | out["rooms"].between(1, 2), out["rooms"] >= 3],
         ["small", "family"], default="other")
     return out
 

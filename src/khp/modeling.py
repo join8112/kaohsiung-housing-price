@@ -13,13 +13,13 @@ import statsmodels.formula.api as smf
 import xgboost as xgb
 
 from . import config
-from .features import CAT_FEATURES, FEATURES, RoadEncoder, add_basic_features, to_model_matrix
+from .features import CAT_FEATURES, FEATURES, FLOOR_REF, RoadEncoder, add_basic_features, to_model_matrix
 
 VALID_START = pd.Timestamp("2025-07-01")
 TEST_START = pd.Timestamp("2026-01-01")
 
 HEDONIC_RHS = (
-    "log_area + log_land_area + age_years + I(age_years**2) + C(btype) + C(floor_cat)"
+    f"log_area + log_land_area + age_years + I(age_years**2) + C(btype) + C(floor_cat, Treatment('{FLOOR_REF}'))"
     " + rooms + baths + elevator + management + has_parking + parking_unpriced + has_addition"
     " + C(district)"
 )
@@ -68,6 +68,35 @@ def price_metrics(y_true_log_unit, y_pred_log_unit, area) -> dict:
     }
 
 
+def interval_table(test_out: pd.DataFrame) -> pd.DataFrame:
+    """10% / 90% log-residual quantiles per building type, and how well they cover.
+
+    One pooled pair of quantiles is far too wide for flats and far too narrow for
+    透天厝 / 公寓 (coverage_pooled_%), so each type gets its own.  Quantiles cover
+    80% of the rows they come from by construction; coverage_holdout_% is the honest
+    check: calibrate on the first half of the test period, score the second half.
+    """
+    resid = np.log(test_out["unit_price"]) - np.log(test_out["pred_unit_price"])
+    btype = test_out["btype"].astype(str)
+    dates = test_out["trade_date"]
+    first = dates < dates.min() + (dates.max() - dates.min()) / 2
+    pooled = resid.quantile([0.10, 0.90]).to_numpy()
+
+    def coverage(r, q):
+        return round(100 * float(r.between(*q).mean()), 1)
+
+    rows = []
+    for name in sorted(btype.unique()):
+        mask = btype == name
+        r = resid[mask]
+        q = r.quantile([0.10, 0.90]).to_numpy()
+        rows.append({"btype": name, "n": int(mask.sum()), "q10": q[0], "q90": q[1],
+                     "coverage_pooled_%": coverage(r, pooled),
+                     "coverage_holdout_%": coverage(resid[mask & ~first],
+                                                    resid[mask & first].quantile([0.10, 0.90]).to_numpy())})
+    return pd.DataFrame(rows)
+
+
 # ---------------------------------------------------------------------------
 def fit_hedonic_index(df: pd.DataFrame):
     """Full-sample hedonic regression with month fixed effects (for explanation and the price index)."""
@@ -79,12 +108,15 @@ def fit_hedonic_index(df: pd.DataFrame):
     coefs["pct_effect"] = 100 * (np.exp(coefs["coef"]) - 1)
     keep = ~coefs.index.str.startswith(("C(ym)", "C(district)"))
     coefs = coefs[keep].round(4)
+    coefs.index = coefs.index.str.replace(r"^C\(floor_cat, .*\)\[", "C(floor_cat)[", regex=True)
 
     months = sorted(df["ym"].unique())
     fe = [0.0] + [params.get(f"C(ym)[T.{m}]", np.nan) for m in months[1:]]
     index = pd.DataFrame({"ym": months, "log_fe": fe})
     index["hedonic_index"] = 100 * np.exp(index["log_fe"])
-    counts = df.groupby("ym").size().rename("deals")
+    # recent months lack their pre-sale contracts, so only deals_excl_presale is comparable over time
+    counts = df.groupby("ym").agg(deals=("serial", "size"),
+                                  deals_excl_presale=("presale_contract", lambda s: int((s == 0).sum())))
     raw_median = df.groupby("ym")["unit_price"].median().rename("median_unit_price")
     index = index.join(counts, on="ym").join(raw_median, on="ym")
     index["median_index"] = 100 * index["median_unit_price"] / index["median_unit_price"].iloc[0]
@@ -174,12 +206,15 @@ def run(log=print) -> dict:
     metrics.to_csv(config.REPORTS / "model_comparison.csv")
     log("\n" + metrics.to_string())
 
-    # residual quantiles on the out-of-time test set -> prediction interval for the app
+    # residual quantiles on the out-of-time test set -> prediction intervals for the app and API
     resid = test["log_unit_price"].to_numpy() - test_pred
     q10, q90 = np.quantile(resid, [0.10, 0.90])
     test_out = test_tv[["serial", "trade_date", "district", "btype", "area_ex_park_ping", "unit_price"]].copy()
     test_out["pred_unit_price"] = np.exp(test_pred)
     test_out.to_parquet(config.REPORTS / "test_predictions.parquet", index=False)
+    intervals = interval_table(test_out)
+    intervals.round(4).to_csv(config.REPORTS / "interval_coverage.csv", index=False)
+    log("\n80% intervals by building type\n" + intervals.round(3).to_string(index=False))
 
     # 3) final model on all data, for the app -----------------------------------
     log("refitting final model on all data …")
@@ -209,6 +244,7 @@ def run(log=print) -> dict:
         "xgb_params": best_params,
         "n_estimators": n_trees,
         "interval_log_resid_q10_q90": [float(q10), float(q90)],
+        "interval_log_resid_by_btype": {r.btype: [float(r.q10), float(r.q90)] for r in intervals.itertuples()},
         "test_metrics": results["XGBoost"],
         "test_period_start": TEST_START.strftime("%Y-%m-%d"),
         # the "average home" behind the app's SHAP chart, so the baseline can be explained

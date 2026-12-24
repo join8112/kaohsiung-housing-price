@@ -24,5 +24,6 @@ CREATE TABLE transactions (
     management        INTEGER,
     has_parking       INTEGER,
     parking_unpriced  INTEGER,
-    parking_price     INTEGER
+    parking_price     INTEGER,
+    presale_contract  INTEGER             -- 1 = pre-sale contract registered after completion (trade date = contract date)
 );

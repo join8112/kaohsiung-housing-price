@@ -1,12 +1,15 @@
 -- Monthly deals and median unit price for small (<= 2 rooms or studio) vs. family-size (3+ rooms)
--- apartments.  Used as the descriptive input of the credit-control policy study.
+-- apartments.  Used as the descriptive input of the credit-control policy study, so it uses the
+-- same sample: no pre-sale contracts, and 0 rooms under 20 ping (config.STUDIO_MAX_PING) = studio.
 WITH seg AS (
     SELECT ym, unit_price,
-           CASE WHEN btype = '套房' OR rooms BETWEEN 1 AND 2 THEN 'small (<=2 rooms)'
+           CASE WHEN btype = '套房' OR rooms BETWEEN 1 AND 2
+                     OR (rooms = 0 AND area_ex_park_ping < 20) THEN 'small (<=2 rooms)'
                 WHEN rooms >= 3 THEN 'family (3+ rooms)'
            END AS segment
     FROM transactions
     WHERE btype IN ('大樓', '華廈', '公寓', '套房')
+      AND presale_contract = 0
 ),
 ranked AS (
     SELECT *,

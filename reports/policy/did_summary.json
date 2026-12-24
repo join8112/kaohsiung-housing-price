@@ -3,65 +3,118 @@
     "2022-01-01",
     "2026-03-19"
   ],
-  "n_deals":77353,
-  "n_districts_volume":22,
+  "n_deals":61318,
+  "n_districts_volume":21,
   "price_did_small_x_post":{
-    "coef":0.0317,
-    "se":0.0059,
+    "coef":0.0236,
+    "se":0.0034,
     "p_value":0.0,
-    "pct_effect":3.2,
+    "pct_effect":2.4,
     "ci95_pct":[
-      2.0,
-      4.4
+      1.7,
+      3.1
     ],
     "wild_cluster_bootstrap":{
-      "t_stat":5.35,
-      "p_value":0.007,
+      "t_stat":6.891,
+      "p_value":0.001,
       "reps":999,
       "clusters":30,
       "weights":"Webb"
     }
   },
   "price_did_trend_adjusted":{
-    "coef":0.0167,
-    "se":0.01,
-    "p_value":0.0955,
-    "pct_effect":1.7,
+    "coef":0.0048,
+    "se":0.0094,
+    "p_value":0.6092,
+    "pct_effect":0.5,
     "ci95_pct":[
-      -0.3,
-      3.7
+      -1.4,
+      2.3
     ]
   },
   "volume_did_small_x_post":{
-    "coef":-0.0186,
-    "se":0.0871,
-    "p_value":0.831,
-    "pct_effect":-1.8,
+    "coef":0.1688,
+    "se":0.0755,
+    "p_value":0.0254,
+    "pct_effect":18.4,
     "ci95_pct":[
-      -17.3,
-      16.4
+      2.1,
+      37.3
+    ]
+  },
+  "volume_did_trend_adjusted":{
+    "coef":0.0734,
+    "se":0.1507,
+    "p_value":0.6261,
+    "pct_effect":7.6,
+    "ci95_pct":[
+      -19.9,
+      44.6
     ]
   },
   "price_pretrend_test":{
     "pre_period_dummies":9,
-    "wald_chi2":52.77,
-    "p_value_chi2":0.0000000324,
-    "F":5.86,
+    "wald_chi2":35.59,
+    "p_value_chi2":0.000046793,
+    "F":3.95,
     "df":[
       9,
       29
     ],
-    "p_value_F":0.000119552
+    "p_value_F":0.0022344834
   },
   "volume_pretrend_test":{
     "pre_period_dummies":9,
-    "wald_chi2":17.56,
-    "p_value_chi2":0.0406218653,
-    "F":1.95,
+    "wald_chi2":47.66,
+    "p_value_chi2":0.0000002951,
+    "F":5.3,
     "df":[
       9,
-      21
+      20
     ],
-    "p_value_F":0.0994570111
+    "p_value_F":0.0009360394
+  },
+  "including_presale_contracts":{
+    "n_deals":77641,
+    "price_did_small_x_post":{
+      "coef":0.031,
+      "se":0.006,
+      "p_value":0.0,
+      "pct_effect":3.1,
+      "ci95_pct":[
+        1.9,
+        4.4
+      ]
+    },
+    "price_did_trend_adjusted":{
+      "coef":0.0164,
+      "se":0.0102,
+      "p_value":0.1065,
+      "pct_effect":1.7,
+      "ci95_pct":[
+        -0.4,
+        3.7
+      ]
+    },
+    "volume_did_small_x_post":{
+      "coef":-0.0171,
+      "se":0.0848,
+      "p_value":0.8403,
+      "pct_effect":-1.7,
+      "ci95_pct":[
+        -16.7,
+        16.1
+      ]
+    },
+    "volume_did_trend_adjusted":{
+      "coef":-0.1131,
+      "se":0.1806,
+      "p_value":0.531,
+      "pct_effect":-10.7,
+      "ci95_pct":[
+        -37.3,
+        27.2
+      ]
+    }
   }
 }

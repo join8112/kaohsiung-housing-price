@@ -1,10 +1,11 @@
 """Tests for the FastAPI valuation service (api/main.py)."""
+import json
 import math
 
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import app, predictor
+from api.main import HouseRequest, app, predictor
 
 client = TestClient(app)
 
@@ -56,12 +57,40 @@ def test_predict_condo_is_in_plausible_range():
     assert len(p["top_factors"]) == 8
 
 
-def test_interval_uses_test_period_residual_quantiles():
-    p = post(CONDO).json()
-    q10, q90 = predictor.meta["interval_log_resid_q10_q90"]
+@pytest.mark.parametrize("body", [CONDO, HOUSE])
+def test_interval_uses_residual_quantiles_of_the_building_type(body):
+    p = post(body).json()
+    q10, q90 = predictor.meta["interval_log_resid_by_btype"][body["btype"]]
     unit = p["unit_price_10k_per_ping"]
     assert math.isclose(p["interval_80"]["unit_low"], unit * math.exp(q10), rel_tol=1e-3)
     assert math.isclose(p["interval_80"]["unit_high"], unit * math.exp(q90), rel_tol=1e-3)
+
+
+def test_every_building_type_has_its_own_interval():
+    by_type = predictor.meta["interval_log_resid_by_btype"]
+    assert set(by_type) == set(predictor.building_types)
+    width = {k: q90 - q10 for k, (q10, q90) in by_type.items()}
+    assert width["透天厝"] > width["大樓"]  # houses are harder to value than flats
+
+
+@pytest.mark.parametrize("parking, included", [("none", False), ("separate", False), ("included", True)])
+def test_response_says_whether_the_price_includes_parking(parking, included):
+    assert post({**CONDO, "parking": parking}).json()["price_includes_parking"] is included
+
+
+def test_warns_when_district_has_no_deals_of_the_building_type():
+    assert post(CONDO).json()["data_warning"] is None
+    flat = {"district": "甲仙區", "btype": "公寓", "area_ping": 30, "age_years": 30, "total_floors": 5, "floor": 3}
+    assert "沒有任何成交" in post(flat).json()["data_warning"]
+
+
+def test_top_factors_multiply_to_the_prediction():
+    """All factors, trade time included, take the baseline to the predicted unit price."""
+    house = HouseRequest(**CONDO).to_input()
+    p = predictor.predict([house], top_k=len(predictor.features))[0]
+    assert "t" in [f["feature"] for f in p["top_factors"]]
+    product = p["baseline_unit_price"] * math.prod(1 + f["effect_pct"] / 100 for f in p["top_factors"])
+    assert math.isclose(product, p["unit_price_10k_per_ping"], rel_tol=2e-3)
 
 
 def test_house_without_floor():
@@ -98,6 +127,15 @@ def test_explain_false_omits_factors():
 ])
 def test_invalid_input_returns_422(bad):
     assert post({**CONDO, **bad}).status_code == 422
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("field", ["area_ping", "age_years", "land_area_ping"])
+def test_non_finite_numbers_return_422(field, value):
+    body = json.dumps({**CONDO, field: "@"}).replace('"@"', value)
+    r = client.post("/predict", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"][-1] == field
 
 
 def test_batch_matches_single():
